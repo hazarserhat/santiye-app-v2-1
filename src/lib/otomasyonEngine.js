@@ -188,7 +188,7 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
   // Temel bağlam (her zaman hızlı & eksiksiz referans listeleri)
   let temel = tazeMi ? baglamCache.temel : null
   if (!temel) {
-    const [taseronRes, odemeRes, katRes, bankaRes, kalemRes, anlasmaRes, anlasmaSantRes, binaRes, ybRes, malikRes, danismanlikVeri] = await Promise.all([
+    const [taseronRes, odemeRes, katRes, bankaRes, kalemRes, anlasmaRes, anlasmaSantRes, binaRes, ybRes, malikRes, siparisList, danismanlikVeri] = await Promise.all([
       supabase.from('taseronlar').select('ad, firma, telefon').order('ad').limit(180),
       supabase.from('odeme_yontemleri').select('ad').order('ad'),
       supabase.from('masraf_kategorileri').select('ad').order('ad'),
@@ -199,6 +199,7 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
       supabase.from('sistem_ayarlari').select('deger').eq('anahtar', KEY_BINA_NO).maybeSingle(),
       supabase.from('yarisi_bizden_odemeleri').select('santiye_id, asama1_odendi, asama2_odendi, asama3_odendi, asama4_odendi'),
       supabase.from('malikler').select('ad_soyad, santiye_id').order('ad_soyad').limit(180),
+      operasyonVerisiYukle(KEY_MUHASEBE_SIPARISLER, []),
       danismanlikVerisiYukle(),
     ])
 
@@ -224,6 +225,22 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
       fiyatTipi: a.fiyat_tipi || 'Toplam Fiyat',
       detay: String(a.detay || '').slice(0, 180),
     }))
+
+    const acikMalSiparisleri = (Array.isArray(siparisList) ? siparisList : [])
+      .filter((s) => !s.muhasebelesti && s.durum !== 'muhasebelesti')
+      .slice(0, 35)
+      .map((s) => ({
+        id: s.id,
+        tur: s.kayitTuru || 'malzeme',
+        santiye: s.santiyeAd || 'Genel',
+        tedarikci: s.tedarikci || '',
+        malzeme: s.malzeme || '',
+        betonSinifi: s.betonSinifi || '',
+        betonM3: Number(s.betonMiktarM3) || 0,
+        siparisTarihi: s.siparisTarihi || '',
+        teslimAlindi: Boolean(s.teslimAlindi || s.durum === 'teslim_alindi'),
+        tutar: Number(s.tutar) || 0,
+      }))
 
     const ybHarita = {}
     ;(ybRes.data || []).forEach((row) => { ybHarita[row.santiye_id] = row })
@@ -255,6 +272,7 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
       cekBankalari: (bankaRes.data || []).map((b) => b.ad),
       planlamaKalemleri: (kalemRes.data || []).map((k) => k.ad),
       mevcutAnlasmalar,
+      acikMalSiparisleri,
       danismanlikProjeleri: (danismanlikVeri?.projeler || []).map((p) => `${p.ad} (Müşteri: ${p.musteri_adi})`),
       yarisiBizdenDurumu,
       malikler: (malikRes.data || []).map((m) => `${santiyeMap[m.santiye_id] || 'Genel'}: ${m.ad_soyad}`),
@@ -277,6 +295,7 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
       cekBankalari: temel.cekBankalari,
       planlamaKalemleri: temel.planlamaKalemleri,
       mevcutAnlasmalar: temel.mevcutAnlasmalar,
+      acikMalSiparisleri: temel.acikMalSiparisleri,
       danismanlikProjeleri: temel.danismanlikProjeleri,
       yarisiBizdenDurumu: temel.yarisiBizdenDurumu,
       malikler: temel.malikler.slice(0, 120),
@@ -286,14 +305,22 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
 
   // Soru-cevap modunda detaylı canlı verileri çek
   if (!baglamCache.detay) {
-    const [masrafRes, gelirRes, cekRes, gorevRes, sozlerList, siparisList] = await Promise.all([
+    const [masrafRes, gelirRes, cekRes, gorevRes, sozlerList, calisanList, faturaList, belgeList, kontrolRes] = await Promise.all([
       supabase.from('masraflar').select('baslik, tutar, harcama_tarihi, santiye_id, odenen_kisi').order('harcama_tarihi', { ascending: false }).limit(50),
       supabase.from('gelirler').select('tutar, tarih, santiye_id, tahsilat_noktasi, odeme_yapan_adi').order('tarih', { ascending: false }).limit(30),
       supabase.from('cekler').select('*').order('cek_vadesi', { ascending: true }).limit(80),
       supabase.from('gorevler').select('baslik, durum, santiye_id').neq('durum', 'tamamlandi').limit(35),
       operasyonVerisiYukle(KEY_VERILEN_SOZLER, []),
-      operasyonVerisiYukle(KEY_MUHASEBE_SIPARISLER, []),
+      operasyonVerisiYukle(KEY_MUHASEBE_CALISANLAR, []),
+      operasyonVerisiYukle(KEY_MUHASEBE_FATURALAR, []),
+      operasyonVerisiYukle(KEY_MUHASEBE_BELGELER, []),
+      supabase.from('sistem_ayarlari').select('deger').eq('anahtar', 'muhasebe_belge_kontrol_v1').maybeSingle(),
     ])
+
+    let kontrolMap = {}
+    if (kontrolRes.data?.deger) {
+      try { kontrolMap = JSON.parse(kontrolRes.data.deger) || {} } catch { /* ignore */ }
+    }
 
     baglamCache.detay = {
       sonMasraflar: (masrafRes.data || []).map((m) => ({
@@ -328,9 +355,18 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
         .filter((x) => !x.tamamlandi)
         .slice(0, 30)
         .map((x) => `${x.santiyeAd || 'Genel'} | ${x.kisi || ''} | ${x.terminTarihi || ''} | ${x.icerik}`),
-      sonMalSiparisleri: (Array.isArray(siparisList) ? siparisList : [])
-        .slice(0, 20)
-        .map((s) => `${s.siparisTarihi || ''} | ${s.santiyeAd || 'Genel'} | ${s.tedarikci || ''} | ${s.malzeme || ''} | ${s.tutar || 0} TL | ${s.durum || ''}`),
+      bekleyenSgkCalisanlar: (Array.isArray(calisanList) ? calisanList : [])
+        .filter((c) => c.durum !== 'tamamlandi')
+        .slice(0, 30)
+        .map((c) => `${c.islemTuru === 'cikis' ? 'ÇIKIŞ' : 'GİRİŞ'} | ${c.adSoyad} | ${c.taseronAd || 'Kendi Personel'} | ${c.santiyeAd || 'Genel'} | ${c.girisTarihi || c.cikisTarihi || ''}`),
+      bekleyenFaturalar: (Array.isArray(faturaList) ? faturaList : [])
+        .filter((f) => f.durum !== 'tamamlandi')
+        .slice(0, 30)
+        .map((f) => `${f.tip === 'iade' ? 'İADE' : 'DAİRE SATIŞ/KESİLECEK'} | ${f.firmaAd} | ${f.santiyeAd || 'Genel'} | ${f.tutar || 0} TL | KDV:${f.kdvSecimi || 'belirtilmedi'}`),
+      kontrolBekleyenBelgeler: (Array.isArray(belgeList) ? belgeList : [])
+        .filter((b) => !kontrolMap[b.id]?.kontrolEdildi)
+        .slice(0, 25)
+        .map((b) => `${b.belgeTuru || 'Belge'} | ${b.santiyeAd || 'Genel'} | ${b.tedarikci || ''} | ${b.malzeme || ''} | ${b.tarih || ''}`),
     }
   }
 
@@ -359,7 +395,7 @@ const MODUL_SEMA_ACIKLAMA = {
   odeme_vaadi: '- "odeme_vaadi": { kisi (kime ödeme sözü verildi), tutar (sayı), vadeTarihi (YYYY-MM-DD söz verilen tarih), santiyeAd (emin değilsen ""), notMetni }',
   danismanlik: '- "danismanlik": { projeAd (danismanlikProjeleri listesinden veya ""), islemTuru ("resmi_harcama"|"gayriresmi_harcama"|"tahsilat_resmi"|"tahsilat_gayriresmi"), tutar (sayı veya ""), tarih (YYYY-MM-DD), evrakNo (""), aciklama, kisi (ödemenin yapıldığı cari veya ""), odemeKaynagi (belirtilmediyse ""), tablodaGizli (true/false), mahsupTaseronAdina (true/false), ucuncuKisiBilgi (taşeron adına başkasına ödendiyse bilgi veya ""), bagliImalatAd (ilgili imalat kalemi veya ""), notMetni }',
   anlasma_planlama: '- "anlasma_planlama": { santiyeAd (tek veya virgülle ayrılmış çoklu şantiye), kalemAd (planlamaKalemleri listesinden veya yeni kalem adı, ör: "Mutfak","Kapı","Dış Kapı"), tedarikci, tutar (sadece bu kalemin tutarı), paraBirimi ("TL"|"USD"|"EUR"), fiyatTipi ("Toplam Fiyat"|"Birim Fiyat"), nakliyeDurumu ("Dahil"|"Hariç"|detay), kdvDurumu ("Dahil"|"Hariç"|detay), montajDurumu ("Dahil"|"Hariç"|detay), odemeSekli (peşin/çek/vade/ön ödeme bilgisi), terminSuresi (teslim süresi), mevcutGuncelle (true/false — mevcut anlaşmanın üzerine yazmak için kullanıcı onay verdiyse true), detay (sadece bu kalemle alakalı şartlar, birim, marka, ön ödeme notları) }',
-  mal_siparis: '- "mal_siparis": { malzeme (ne sipariş edildi), tedarikci (kimden), santiyeAd (hangi şantiye veya ""), neIcin (ne için / hangi imalat), siparisTarihi (YYYY-MM-DD), teslimTarihi (YYYY-MM-DD veya ""), tutar (sayı veya ""), odemeSekli (""), notMetni }',
+  mal_siparis: '- "mal_siparis": { mevcutSiparisId (açık bir siparişe irsaliye/teslimat ekleniyorsa acikMalSiparisleri listesindeki id, yeni siparişse ""), kayitTuru ("malzeme"|"beton"), malzeme (ne sipariş edildi), betonSinifi (betonsa "C25"|"C30"|"C35"|"C40"|"Grobeton"|"Şap"|""), betonMiktarM3 (betonsa sipariş veya irsaliyelerden toplanan gerçekleşen m³ sayısı veya ""), dokumBolgesi (betonsa döküm bölgesi veya ""), pompaBilgi (""), tedarikci (kimden), santiyeAd (hangi şantiye veya ""), neIcin (ne için / hangi imalat), siparisTarihi (YYYY-MM-DD), teslimTarihi (YYYY-MM-DD veya ""), tutar (sayı veya ""), odemeSekli (""), teslimAlindi (true/false — teslimat/beton bittiyse true), notMetni }',
   makine: '- "makine": { makineTuru (ör: "JCB","Vinç","Ekskavatör"), santiyeAd, calismaSaati (sayı), fiyatDurumu ("belirtilmedi"|"saatlik"|"nihai_toplam"), ilkSaatFiyati (saatlikse sayı, değilse ""), sonrakiSaatFiyati (saatlikse sayı, değilse ""), toplamTutar (fiyat belirtilmediyse 0, saatlikse hesaplanan toplam, nihai ise anlaşılan toplam), cariAdi (""), tarih (YYYY-MM-DD), aciklama (fiyat yoksa mutlaka "Fiyat belirtilmedi" yaz) }',
   rehber: '- "rehber": { ad, firma, telefon, hizmetAlani, adres, santiyeAd, notMetni }',
   soz_not: '- "soz_not": { tur ("soz" veya "not"), kategori ("Malik"|"Taşeron"|"Ödeme"|"Genel"), kisi, santiyeAd, terminTarihi (YYYY-MM-DD veya ""), icerik }',
@@ -376,28 +412,35 @@ function sohbetGecmisiMetni(sohbetGecmisi = []) {
     .slice(-8)
     .map((m) => {
       const kim = m.rol === 'kullanici' ? 'KULLANICI' : `ASİSTAN${m.ajanEtiket ? ` (${m.ajanEtiket})` : ''}`
-      const belgeNot = m.belgeUrl ? ' [Ekli Görsel/Belge Var]' : ''
+      const adet = Array.isArray(m.belgeUrls) && m.belgeUrls.length > 0 ? m.belgeUrls.length : (m.belgeUrl ? 1 : 0)
+      const belgeNot = adet > 0 ? ` [${adet} Ekli Görsel/Belge Var]` : ''
       return `${kim}: ${String(m.metin || '').slice(0, 450)}${belgeNot}`
     })
     .join('\n')
 }
 
-function sonBelgeUrlBul(sohbetGecmisi = []) {
-  if (!Array.isArray(sohbetGecmisi) || sohbetGecmisi.length === 0) return ''
+function sonBelgeUrlleriBul(sohbetGecmisi = []) {
+  if (!Array.isArray(sohbetGecmisi) || sohbetGecmisi.length === 0) return []
   const sonlar = sohbetGecmisi.slice(-6)
   for (let i = sonlar.length - 1; i >= 0; i -= 1) {
-    if (sonlar[i]?.rol === 'kullanici' && sonlar[i]?.belgeUrl) {
-      return sonlar[i].belgeUrl
+    if (sonlar[i]?.rol === 'kullanici') {
+      if (Array.isArray(sonlar[i].belgeUrls) && sonlar[i].belgeUrls.length > 0) return sonlar[i].belgeUrls
+      if (sonlar[i].belgeUrl) return [sonlar[i].belgeUrl]
     }
   }
-  return ''
+  return []
 }
 
-async function geminiJsonCagir({ apiKey, promptMetni, inlineDosya = null, temperature = 0.15 }) {
+async function geminiJsonCagir({ apiKey, promptMetni, inlineDosya = null, inlineDosyalar = [], temperature = 0.15 }) {
   const parts = [{ text: promptMetni }]
-  if (inlineDosya) {
-    parts.push({ inline_data: { mime_type: inlineDosya.mimeType, data: inlineDosya.data } })
-  }
+  const tumInline = Array.isArray(inlineDosyalar) && inlineDosyalar.length > 0
+    ? inlineDosyalar
+    : (inlineDosya ? [inlineDosya] : [])
+  tumInline.forEach((d) => {
+    if (d?.data) {
+      parts.push({ inline_data: { mime_type: d.mimeType, data: d.data } })
+    }
+  })
 
   const hizliPayload = JSON.stringify({
     contents: [{ role: 'user', parts }],
@@ -518,9 +561,9 @@ async function uzmanAjanCalistir({
   apiKey,
   uzman,
   metin,
-  inlineDosya,
-  belgeUrl,
-  gecmisBelgeUrl,
+  inlineDosyalar = [],
+  belgeUrls = [],
+  gecmisBelgeUrls = [],
   baglam,
   gecmisMetni,
   yonlendirmeNotu,
@@ -535,10 +578,11 @@ async function uzmanAjanCalistir({
 ${uzman.isKurallari ? `\nÖZEL İŞ KURALLARIN:\n${uzman.isKurallari}\n` : ''}
 Bugünün tarihi: ${baglam.bugun}.
 ${yonlendirmeNotu ? `\nORKESTRACIDAN GELEN GÖREV NOTU:\n${yonlendirmeNotu}\n` : ''}
-${!belgeUrl && gecmisBelgeUrl ? '\nNOT: Kullanıcının bugünkü sohbet geçmişinde gönderdiği bir görsel/belge mevcut. Eğer bu konuşmanın devamı olarak taslak oluşturuyorsan "oncekiBelgeyiEkle": true yaz ki aynı Drive görseli tüm taslaklara otomatik bağlansın.\n' : ''}
+${inlineDosyalar.length > 1 ? `\nNOT: Kullanıcı bu mesajda ${inlineDosyalar.length} ADET görsel/belge (indeksler 0..${inlineDosyalar.length - 1}) gönderdi. Eğer her fotoğraf farklı bir kişiye/kayda aitse (ör. birden fazla kimlik) her taslakta ilgili fotoğraf sırasını "belgeIndeksi" olarak yaz; hepsi tek bir siparişe/işleme aitse (ör. 5-6 beton irsaliyesi) "belgeIndeksi" boş bırak ki tüm görseller birlikte bağlansın.\n` : ''}
+${belgeUrls.length === 0 && gecmisBelgeUrls.length > 0 ? `\nNOT: Kullanıcının bugünkü sohbet geçmişinde gönderdiği ${gecmisBelgeUrls.length} adet görsel/belge mevcut. Eğer bu konuşmanın devamı olarak taslak oluşturuyorsan "oncekiBelgeyiEkle": true yaz ki aynı Drive görsel(ler)i tüm taslaklara otomatik bağlansın.\n` : ''}
 GÖREVİN:
 1. Eğer kullanıcı bir SORU soruyorsa, CANLI VERİTABANI BAĞLAMI'na bakarak net, kısa, rakamları doğru Türkçe yanıt ver ("mod": "soru_cevap", "taslaklar": []).
-2. Eğer iş kuralların gereği KAYDETMEDEN ÖNCE kullanıcıya sorman gereken zorunlu eksik bilgi varsa (örneğin Anlaşma & Planlama'da Nakliye/KDV/Ödeme Şekli eksikse veya İş Makinesi saatlik fiyatında 1. saat / sonraki saat farkı sorulacaksa), TASLAK OLUŞTURMA ("taslaklar": []) ve "mod": "netlestirme" ile net soruyu sor.
+2. Eğer iş kuralların gereği KAYDETMEDEN ÖNCE kullanıcıya sorman gereken zorunlu eksik bilgi varsa, TASLAK OLUŞTURMA ("taslaklar": []) ve "mod": "netlestirme" ile net soruyu sor.
 3. Eğer kayıt için hazırsa, sorumlu olduğun hedef modül(ler) için onay taslağı oluştur ("mod": "islem_taslagi"). Tek mesajda/görselde birden fazla işlem veya kalem varsa HER BİRİ İÇİN AYRI TASLAK oluştur.
 
 SORUMLU OLDUĞUN "hedefModul" DEĞERLERİ VE "veri" ALANLARI:
@@ -557,6 +601,7 @@ ZORUNLU GENEL KURALLAR:
       "ozet": "Kısa 1 satırlık özet",
       "guven": 95,
       "oncekiBelgeyiEkle": false,
+      "belgeIndeksi": null,
       "veri": { }
     }
   ]
@@ -567,12 +612,12 @@ ${JSON.stringify(baglam)}
 ${gecmisMetni ? `\nBUGÜNKÜ SOHBET GEÇMİŞİ:\n${gecmisMetni}` : ''}
 
 KULLANICI MESAJI:
-${metin || '(Sadece görsel gönderildi, görseli analiz edip kurallarına göre yanıtla veya taslak oluştur.)'}`
+${metin || '(Sadece görsel/belge gönderildi, görselleri analiz edip kurallarına göre yanıtla veya taslak oluştur.)'}`
 
   const { parsed, rawText } = await geminiJsonCagir({
     apiKey,
     promptMetni: uzmanPrompt,
-    inlineDosya,
+    inlineDosyalar,
     temperature: 0.15,
   })
 
@@ -588,10 +633,19 @@ ${metin || '(Sadece görsel gönderildi, görseli analiz edip kurallarına göre
   const taslaklar = Array.isArray(parsed.taslaklar)
     ? parsed.taslaklar.map((t, idx) => {
         const hedefModul = HEDEF_MODUL_META[t.hedefModul] ? t.hedefModul : (izinliModuller[0] || 'soz_not')
-        const baglanacakBelge =
-          belgeUrl ||
-          ((t.oncekiBelgeyiEkle || hedefModul === 'anlasma_planlama') ? gecmisBelgeUrl : '') ||
-          ''
+        const kaynakUrls = belgeUrls.length > 0
+          ? belgeUrls
+          : ((t.oncekiBelgeyiEkle || hedefModul === 'anlasma_planlama') ? gecmisBelgeUrls : [])
+
+        let seciliUrls = kaynakUrls
+        if (
+          typeof t.belgeIndeksi === 'number' &&
+          Number.isInteger(t.belgeIndeksi) &&
+          t.belgeIndeksi >= 0 &&
+          t.belgeIndeksi < kaynakUrls.length
+        ) {
+          seciliUrls = [kaynakUrls[t.belgeIndeksi]]
+        }
 
         return {
           id: `oto-${Date.now()}-${uzman.id}-${idx}`,
@@ -600,8 +654,9 @@ ${metin || '(Sadece görsel gönderildi, görseli analiz edip kurallarına göre
           ozet: t.ozet || 'Yeni otomasyon taslağı',
           guven: Number(t.guven) || 90,
           veri: t.veri || {},
-          belgeUrl: baglanacakBelge,
-          orijinalMesaj: metin || '(Görsel)',
+          belgeUrl: seciliUrls[0] || '',
+          belgeUrls: seciliUrls,
+          orijinalMesaj: metin || `(${inlineDosyalar.length || 1} Görsel/Belge)`,
           ajanId: uzman.id,
           ajanAd: uzman.ad,
           ajanIkon: uzman.ikon || '🤖',
@@ -625,7 +680,9 @@ ${metin || '(Sadece görsel gönderildi, görseli analiz edip kurallarına göre
 export async function asistanMesajAnalizEt({
   metin,
   dosya,
+  dosyalar = [],
   belgeUrl,
+  belgeUrls = [],
   santiyeler,
   sohbetGecmisi = [],
   ajanKonfig = null,
@@ -645,9 +702,13 @@ export async function asistanMesajAnalizEt({
   const orkestrator = konfig.orkestrator
   const aktifUzmanlar = (konfig.uzmanlar || []).filter((u) => u.aktif !== false)
   const gecmisMetni = sohbetGecmisiMetni(sohbetGecmisi)
-  const gecmisBelgeUrl = belgeUrl ? '' : sonBelgeUrlBul(sohbetGecmisi)
-  const inlineDosya = dosya ? await dosyaToBase64(dosya) : null
-  const detayGerekli = !dosya && soruMu(metin)
+  const dosyaListesi = Array.isArray(dosyalar) && dosyalar.length > 0 ? dosyalar : (dosya ? [dosya] : [])
+  const aktifBelgeUrls = Array.isArray(belgeUrls) && belgeUrls.length > 0 ? belgeUrls : (belgeUrl ? [belgeUrl] : [])
+  const gecmisBelgeUrls = aktifBelgeUrls.length > 0 ? [] : sonBelgeUrlleriBul(sohbetGecmisi)
+  const inlineDosyalar = dosyaListesi.length > 0
+    ? await Promise.all(dosyaListesi.map((f) => dosyaToBase64(f)))
+    : []
+  const detayGerekli = dosyaListesi.length === 0 && soruMu(metin)
 
   // 1) KULLANICI MANUEL OLARAK BELİRLİ BİR UZMANI SEÇTİYSE DOĞRUDAN ÇALIŞTIR
   if (manuelAjanId && manuelAjanId !== 'otomatik') {
@@ -658,9 +719,9 @@ export async function asistanMesajAnalizEt({
         apiKey,
         uzman: seciliUzman,
         metin,
-        inlineDosya,
-        belgeUrl,
-        gecmisBelgeUrl,
+        inlineDosyalar,
+        belgeUrls: aktifBelgeUrls,
+        gecmisBelgeUrls,
         baglam,
         gecmisMetni,
         yonlendirmeNotu: '',
@@ -691,6 +752,7 @@ export async function asistanMesajAnalizEt({
 ${orkestrator.isKurallari ? `\nORKESTRACININ ÖZEL İŞ KURALLARI:\n${orkestrator.isKurallari}\n` : ''}
 Bugünün tarihi: ${bugun()}.
 Mevcut Şantiyeler: ${(santiyeler || []).map((s) => s.ad).join(', ') || 'Genel'}
+${inlineDosyalar.length > 1 ? `Bu mesajda ${inlineDosyalar.length} adet fotoğraf/belge birlikte gönderildi.` : ''}
 
 EKİBİNDEKİ AKTİF UZMAN AJANLAR:
 ${JSON.stringify(uzmanKatalogu, null, 2)}
@@ -705,12 +767,12 @@ KARAR FORMATI — SADECE geçerli bir JSON döndür (markdown kod bloğu koyma):
 
 ${gecmisMetni ? `BUGÜNKÜ SOHBET GEÇMİŞİ:\n${gecmisMetni}\n` : ''}
 KULLANICI SON MESAJI:
-${metin || '(Kullanıcı sadece belge/fotoğraf gönderdi; görseli inceleyip doğru uzman ajana yönlendir.)'}`
+${metin || `(Kullanıcı ${inlineDosyalar.length || 1} adet belge/fotoğraf gönderdi; görselleri inceleyip doğru uzman ajana yönlendir.)`}`
 
     const { parsed: orkKarar } = await geminiJsonCagir({
       apiKey,
       promptMetni: orkestratorPrompt,
-      inlineDosya,
+      inlineDosyalar: inlineDosyalar.slice(0, 2), // Orkestracı yönlendirme için ilk 1-2 görseli hızlıca görsün
       temperature: 0.1,
     })
 
@@ -761,9 +823,9 @@ ${metin || '(Kullanıcı sadece belge/fotoğraf gönderdi; görseli inceleyip do
         apiKey,
         uzman,
         metin,
-        inlineDosya,
-        belgeUrl,
-        gecmisBelgeUrl,
+        inlineDosyalar,
+        belgeUrls: aktifBelgeUrls,
+        gecmisBelgeUrls,
         baglam,
         gecmisMetni,
         yonlendirmeNotu,
@@ -1410,11 +1472,17 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       }
     }
 
-    if (kayit.belgeUrl && hedefAnlasmaId) {
-      await supabase.from('planlama_dosyalari').insert({
-        anlasma_id: hedefAnlasmaId,
-        url: kayit.belgeUrl,
-      })
+    const kayitUrls = Array.from(
+      new Set([
+        ...(Array.isArray(kayit.belgeUrls) ? kayit.belgeUrls : []),
+        ...(kayit.belgeUrl ? [kayit.belgeUrl] : []),
+      ].filter(Boolean))
+    )
+
+    if (kayitUrls.length > 0 && hedefAnlasmaId) {
+      await supabase.from('planlama_dosyalari').insert(
+        kayitUrls.map((url) => ({ anlasma_id: hedefAnlasmaId, url }))
+      )
     }
 
     // Önbelleği sıfırla ki yeni eklenen kalem ve anlaşma anında sonraki sohbetlerde görünsün
@@ -1422,42 +1490,125 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
 
     const santiyeMetni = hedefSantiyeler.map((s) => s.ad).join(', ')
     return {
-      mesaj: `Anlaşma & Planlama → "${seciliKalem.ad}" (${tedarikci} • ${santiyeMetni}) ${cakisanAnlasma ? 'güncellendi' : 'kaydedildi'}${kayit.belgeUrl ? ' + görsel eklendi' : ''}`,
+      mesaj: `Anlaşma & Planlama → "${seciliKalem.ad}" (${tedarikci} • ${santiyeMetni}) ${cakisanAnlasma ? 'güncellendi' : 'kaydedildi'}${kayitUrls.length > 0 ? ` + ${kayitUrls.length} görsel eklendi` : ''}`,
       kayitId: hedefAnlasmaId,
     }
   }
 
-  // 7) MAL SİPARİŞİ & SEVKİYAT (MUHASEBE)
+  // 7) MAL SİPARİŞİ & SEVKİYAT + AÇIK SİPARİŞE ÇOKLU İRSALİYE / BETON m³ GÜNCELLEME
   if (hedef === 'mal_siparis') {
-    const mevcut = await operasyonVerisiYukle(KEY_MUHASEBE_SIPARISLER, [])
-    const malzemeMetin = String(v.malzeme || kayit.ozet || '').trim()
-    const betonMu = normTr(malzemeMetin).includes('beton')
+    const mevcutListe = await operasyonVerisiYukle(KEY_MUHASEBE_SIPARISLER, [])
+    const liste = Array.isArray(mevcutListe) ? mevcutListe : []
+    const kayitUrls = Array.from(
+      new Set([
+        ...(Array.isArray(kayit.belgeUrls) ? kayit.belgeUrls : []),
+        ...(kayit.belgeUrl ? [kayit.belgeUrl] : []),
+      ].filter(Boolean))
+    )
+    const yeniBelgeler = kayitUrls.map((url, idx) => ({
+      url,
+      ad: `İrsaliye / Belge ${idx + 1}`,
+    }))
+
+    const hedefSiparisId = String(v.mevcutSiparisId || '').trim()
+    const mevcutIdx = hedefSiparisId ? liste.findIndex((s) => s.id === hedefSiparisId) : -1
+
+    // A) AÇIK SİPARİŞE İRSALİYE / BETON m³ / TESLİMAT EKLEME
+    if (mevcutIdx >= 0) {
+      const eski = liste[mevcutIdx]
+      const eskiBelgeler = Array.isArray(eski.belgeler) ? eski.belgeler : []
+      const mevcutUrlSet = new Set(eskiBelgeler.map((b) => b.url))
+      const eklenecekBelgeler = yeniBelgeler
+        .filter((b) => !mevcutUrlSet.has(b.url))
+        .map((b, i) => ({ ...b, ad: `İrsaliye ${eskiBelgeler.length + i + 1}` }))
+
+      const yeniM3 = sayiOku(v.betonMiktarM3)
+      const guncelM3 = yeniM3 > 0 ? yeniM3 : (Number(eski.betonMiktarM3) || 0)
+      const betonMu = eski.kayitTuru === 'beton' || v.kayitTuru === 'beton' || normTr(eski.malzeme).includes('beton')
+      const guncelSinif = v.betonSinifi || eski.betonSinifi || ''
+      const guncelBolge = v.dokumBolgesi || eski.dokumBolgesi || ''
+      const guncelMalzeme = betonMu && guncelM3 > 0
+        ? ['Beton Dökümü', guncelSinif || 'C30', `${guncelM3} m³`, guncelBolge].filter(Boolean).join(' • ')
+        : (String(v.malzeme || '').trim() || eski.malzeme)
+
+      const teslimAlindi = boolOku(v.teslimAlindi) || Boolean(eski.teslimAlindi)
+      const guncelTutar = sayiOku(v.tutar) > 0 ? sayiOku(v.tutar) : (Number(eski.tutar) || 0)
+      const notlar = [
+        eski.notMetni || '',
+        (yeniM3 > 0 && eski.betonMiktarM3 > 0 && yeniM3 !== eski.betonMiktarM3)
+          ? `Sipariş: ${eski.betonMiktarM3} m³ → Gerçekleşen: ${yeniM3} m³`
+          : '',
+        String(v.notMetni || '').trim(),
+      ].filter((x, i, a) => x && a.indexOf(x) === i)
+
+      liste[mevcutIdx] = {
+        ...eski,
+        kayitTuru: betonMu ? 'beton' : eski.kayitTuru,
+        malzeme: guncelMalzeme,
+        betonSinifi: guncelSinif,
+        betonMiktarM3: guncelM3,
+        dokumBolgesi: guncelBolge,
+        pompaBilgi: v.pompaBilgi || eski.pompaBilgi || '',
+        tedarikci: (v.tedarikci && v.tedarikci !== 'Belirtilmedi') ? v.tedarikci : eski.tedarikci,
+        tutar: guncelTutar,
+        odemeSekli: v.odemeSekli || eski.odemeSekli || '',
+        teslimAlindi,
+        teslimAlan: teslimAlindi ? (eski.teslimAlan || ekleyen) : eski.teslimAlan,
+        teslimTarihi: teslimAlindi ? (v.teslimTarihi || eski.teslimTarihi || bugun()) : (v.teslimTarihi || eski.teslimTarihi || ''),
+        durum: eski.muhasebelesti ? 'muhasebelesti' : (teslimAlindi ? 'teslim_alindi' : 'bekliyor'),
+        notMetni: notlar.join(' • '),
+        belgeler: [...eskiBelgeler, ...eklenecekBelgeler],
+        guncellemeTarihi: new Date().toISOString(),
+      }
+      await operasyonVerisiKaydet(KEY_MUHASEBE_SIPARISLER, liste)
+      baglamCache.zaman = 0
+      return {
+        mesaj: `Açık sipariş güncellendi (${guncelMalzeme})${eklenecekBelgeler.length > 0 ? ` + ${eklenecekBelgeler.length} irsaliye eklendi` : ''}${teslimAlindi ? ' • 🚚 Teslim Alındı' : ''}`,
+        kayitId: eski.id,
+      }
+    }
+
+    // B) YENİ SİPARİŞ / BETON DÖKÜMÜ KAYDI
+    const malzemeHam = String(v.malzeme || kayit.ozet || '').trim()
+    const betonMu = v.kayitTuru === 'beton' || normTr(malzemeHam).includes('beton') || Boolean(v.betonSinifi || v.betonMiktarM3)
+    const betonM3 = sayiOku(v.betonMiktarM3)
+    const malzemeMetin = betonMu && (v.betonSinifi || betonM3 > 0 || v.dokumBolgesi)
+      ? ['Beton Dökümü', v.betonSinifi || 'C30', betonM3 > 0 ? `${betonM3} m³` : '', String(v.dokumBolgesi || v.neIcin || '').trim()].filter(Boolean).join(' • ')
+      : malzemeHam
+    const teslimAlindi = boolOku(v.teslimAlindi)
+
     const yeni = {
       id: `${betonMu ? 'beton' : 'sip'}-${Date.now()}`,
       kayitTuru: betonMu ? 'beton' : 'malzeme',
       malzeme: malzemeMetin,
+      betonSinifi: betonMu ? (v.betonSinifi || 'C30') : '',
+      betonMiktarM3: betonMu ? betonM3 : 0,
+      dokumBolgesi: betonMu ? String(v.dokumBolgesi || v.neIcin || '').trim() : '',
+      pompaBilgi: betonMu ? String(v.pompaBilgi || '').trim() : '',
       tedarikci: String(v.tedarikci || 'Belirtilmedi').trim(),
       santiyeId: santiye?.id || '',
       santiyeAd: santiye?.ad || v.santiyeAd || 'Genel',
-      neIcin: String(v.neIcin || '').trim(),
+      neIcin: String(v.neIcin || v.dokumBolgesi || '').trim(),
       siparisTarihi: v.siparisTarihi || bugun(),
-      teslimTarihi: v.teslimTarihi || '',
+      teslimTarihi: v.teslimTarihi || (teslimAlindi ? bugun() : ''),
       tutar: sayiOku(v.tutar),
       odemeSekli: String(v.odemeSekli || '').trim(),
       notMetni: String(v.notMetni || '').trim(),
       siparisVerildi: true,
-      teslimAlindi: false,
+      teslimAlindi,
+      teslimAlan: teslimAlindi ? ekleyen : '',
       muhasebelesti: false,
       teslimEksikVar: false,
       teslimEksikDetay: '',
-      belgeler: kayit.belgeUrl ? [{ url: kayit.belgeUrl, ad: 'Sipariş Belgesi' }] : [],
-      durum: 'bekliyor',
+      belgeler: yeniBelgeler,
+      durum: teslimAlindi ? 'teslim_alindi' : 'bekliyor',
       ekleyen,
       olusturmaTarihi: new Date().toISOString(),
     }
-    await operasyonVerisiKaydet(KEY_MUHASEBE_SIPARISLER, [yeni, ...(Array.isArray(mevcut) ? mevcut : [])])
+    await operasyonVerisiKaydet(KEY_MUHASEBE_SIPARISLER, [yeni, ...liste])
+    baglamCache.zaman = 0
     return {
-      mesaj: `Muhasebe → Sipariş & Sevkiyat listesine eklendi (${yeni.malzeme} — ${yeni.tedarikci})`,
+      mesaj: `Muhasebe → Sipariş & Sevkiyat listesine eklendi (${yeni.malzeme} — ${yeni.tedarikci})${yeniBelgeler.length > 0 ? ` + ${yeniBelgeler.length} belge` : ''}`,
       kayitId: yeni.id,
     }
   }
@@ -1613,6 +1764,9 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
   // 12) MUHASEBE ÇALIŞAN (SGK)
   if (hedef === 'muhasebe_calisan') {
     const mevcut = await operasyonVerisiYukle(KEY_MUHASEBE_CALISANLAR, [])
+    const kayitUrls = Array.from(
+      new Set([...(Array.isArray(kayit.belgeUrls) ? kayit.belgeUrls : []), ...(kayit.belgeUrl ? [kayit.belgeUrl] : [])].filter(Boolean))
+    )
     const yeni = {
       id: `cal-${Date.now()}`,
       adSoyad: v.adSoyad || kayit.ozet,
@@ -1625,8 +1779,10 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       girisTarihi: v.girisTarihi || bugun(),
       cikisTarihi: v.cikisTarihi || '',
       gosterilecekGun: String(v.gosterilecekGun || '30'),
+      aylikMaas: v.taseronAd ? 0 : (sayiOku(v.aylikMaas) || 0),
+      maasGunu: v.taseronAd ? '' : (v.maasGunu || ''),
       notMetni: v.notMetni || '',
-      belgeler: kayit.belgeUrl ? [{ url: kayit.belgeUrl, ad: 'Kimlik / Evrak' }] : [],
+      belgeler: kayitUrls.map((url, idx) => ({ url, ad: `Kimlik / Evrak ${idx + 1}` })),
       durum: 'bekliyor',
       ekleyen,
       olusturmaTarihi: new Date().toISOString(),
@@ -1638,6 +1794,9 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
   // 13) MUHASEBE FATURA
   if (hedef === 'muhasebe_fatura') {
     const mevcut = await operasyonVerisiYukle(KEY_MUHASEBE_FATURALAR, [])
+    const kayitUrls = Array.from(
+      new Set([...(Array.isArray(kayit.belgeUrls) ? kayit.belgeUrls : []), ...(kayit.belgeUrl ? [kayit.belgeUrl] : [])].filter(Boolean))
+    )
     const gecerliKdvler = ['belirtilmedi', 'dahil', 'haric', 'arti_20', 'arti_10', 'arti_1', 'arti_0']
     let kdvSecimi = gecerliKdvler.includes(v.kdvSecimi) ? v.kdvSecimi : ''
     if (!kdvSecimi) {
@@ -1653,11 +1812,11 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       vergiNo: v.vergiNo || '',
       santiyeId: santiye?.id || '',
       santiyeAd: santiye?.ad || v.santiyeAd || 'Genel',
-      tutar: sayiOku(v.tuta1r),
+      tutar: sayiOku(v.tutar),
       kdvSecimi,
       tarih: v.tarih || bugun(),
       aciklama: v.aciklama || '',
-      belgeler: kayit.belgeUrl ? [{ url: kayit.belgeUrl, ad: 'Fatura Belgesi' }] : [],
+      belgeler: kayitUrls.map((url, idx) => ({ url, ad: `Fatura Belgesi ${idx + 1}` })),
       durum: 'bekliyor',
       ekleyen,
       olusturmaTarihi: new Date().toISOString(),
@@ -1669,6 +1828,9 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
   // 14) MUHASEBE BELGE / İRSALİYE
   if (hedef === 'muhasebe_belge') {
     const mevcut = await operasyonVerisiYukle(KEY_MUHASEBE_BELGELER, [])
+    const kayitUrls = Array.from(
+      new Set([...(Array.isArray(kayit.belgeUrls) ? kayit.belgeUrls : []), ...(kayit.belgeUrl ? [kayit.belgeUrl] : [])].filter(Boolean))
+    )
     const yeni = {
       id: `blg-${Date.now()}`,
       belgeTuru: v.belgeTuru || 'İrsaliye',
@@ -1679,12 +1841,12 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       teslimAlan: v.teslimAlan || ekleyen,
       tarih: v.tarih || bugun(),
       notMetni: v.notMetni || '',
-      belgeler: kayit.belgeUrl ? [{ url: kayit.belgeUrl, ad: 'Belge' }] : [],
+      belgeler: kayitUrls.map((url, idx) => ({ url, ad: `Belge ${idx + 1}` })),
       ekleyen,
       olusturmaTarihi: new Date().toISOString(),
     }
     await operasyonVerisiKaydet(KEY_MUHASEBE_BELGELER, [yeni, ...(Array.isArray(mevcut) ? mevcut : [])])
-    return { mesaj: 'Muhasebe → Fatura / İrsaliyeler sayfasına eklendi', kayitId: yeni.id }
+    return { mesaj: `Muhasebe → Fatura / İrsaliyeler sayfasına eklendi${kayitUrls.length > 1 ? ` (${kayitUrls.length} belge)` : ''}`, kayitId: yeni.id }
   }
 
   // 15) YARISI BİZDEN BİNA NO

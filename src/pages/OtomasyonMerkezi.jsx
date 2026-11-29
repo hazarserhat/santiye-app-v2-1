@@ -47,6 +47,7 @@ const BOOLEAN_ALANLAR = new Set([
   'mahsupTaseronAdina',
   'aylikMaasMi',
   'mevcutGuncelle',
+  'teslimAlindi',
 ])
 
 const ALAN_ETIKETLERI = {
@@ -99,6 +100,13 @@ const ALAN_ETIKETLERI = {
   ilkSaatFiyati: '1. Saat Fiyatı (₺)',
   sonrakiSaatFiyati: 'Sonraki Saatler Fiyatı (₺)',
   neIcin: 'Ne İçin / İmalat',
+  mevcutSiparisId: 'Eşleşen Açık Sipariş ID',
+  kayitTuru: 'Kayıt Türü (malzeme / beton)',
+  betonSinifi: 'Beton Sınıfı',
+  betonMiktarM3: 'Beton Miktarı (m³)',
+  dokumBolgesi: 'Döküm Bölgesi',
+  pompaBilgi: 'Pompa / Mikser',
+  teslimAlindi: 'Teslim Alındı (Siparişi Kapat)',
   siparisTarihi: 'Sipariş Tarihi',
   teslimTarihi: 'Teslim Tarihi',
   aciklama: 'Açıklama',
@@ -152,8 +160,7 @@ export default function OtomasyonMerkezi() {
   const [ajanKonfig, setAjanKonfig] = useState(VARSAYILAN_AJAN_KONFIG)
   const [seciliAjanModu, setSeciliAjanModu] = useState('otomatik') // 'otomatik' (Orkestracı) veya uzman ajan id
   const [girdi, setGirdi] = useState('')
-  const [seciliDosya, setSeciliDosya] = useState(null)
-  const [seciliOnizleme, setSeciliOnizleme] = useState('')
+  const [seciliDosyalar, setSeciliDosyalar] = useState([]) // [{ file, onizleme }]
   const [gonderiliyor, setGonderiliyor] = useState(false)
 
   const [denetimFiltre, setDenetimFiltre] = useState('bekliyor') // 'bekliyor' | 'onaylandi' | 'reddedildi'
@@ -274,20 +281,34 @@ export default function OtomasyonMerkezi() {
     }
   }, [mesajlar, aktifSekme])
 
+  const dosyalariEkle = (fileList) => {
+    const liste = Array.from(fileList || []).filter(Boolean)
+    if (liste.length === 0) return
+    const yeniOgeler = liste.map((file) => ({
+      file,
+      onizleme: file.type?.startsWith('image/') ? URL.createObjectURL(file) : '',
+    }))
+    setSeciliDosyalar((prev) => [...prev, ...yeniOgeler])
+  }
+
   const dosyaSec = (file) => {
     if (!file) return
-    setSeciliDosya(file)
-    if (file.type?.startsWith('image/')) {
-      setSeciliOnizleme(URL.createObjectURL(file))
-    } else {
-      setSeciliOnizleme('')
-    }
+    dosyalariEkle([file])
+  }
+
+  const tekDosyaKaldir = (index) => {
+    setSeciliDosyalar((prev) => {
+      const hedef = prev[index]
+      if (hedef?.onizleme) URL.revokeObjectURL(hedef.onizleme)
+      return prev.filter((_, i) => i !== index)
+    })
   }
 
   const dosyaTemizle = () => {
-    if (seciliOnizleme) URL.revokeObjectURL(seciliOnizleme)
-    setSeciliDosya(null)
-    setSeciliOnizleme('')
+    setSeciliDosyalar((prev) => {
+      prev.forEach((o) => { if (o?.onizleme) URL.revokeObjectURL(o.onizleme) })
+      return []
+    })
   }
 
   const panodanYapistir = async () => {
@@ -311,25 +332,29 @@ export default function OtomasyonMerkezi() {
   const mesajGonder = async (e, hazirMetin = null) => {
     if (e) e.preventDefault()
     const metin = (hazirMetin !== null ? hazirMetin : girdi).trim()
-    if (!metin && !seciliDosya) return
+    if (!metin && seciliDosyalar.length === 0) return
     if (gonderiliyor) return
 
     setGonderiliyor(true)
-    const dosyaKopya = seciliDosya
+    const dosyaListesiKopya = seciliDosyalar.map((o) => o.file)
     setGirdi('')
     dosyaTemizle()
 
-    let belgeUrl = ''
+    const belgeUrls = []
     try {
-      if (dosyaKopya) {
+      const bugunStr = new Date().toISOString().slice(0, 10)
+      for (const f of dosyaListesiKopya) {
+        const isGorsel = String(f.type || '').startsWith('image/')
         const driveRes = await uploadToGoogleDrive({
-          file: dosyaKopya,
-          folderName: `AsistanChat/${new Date().toISOString().slice(0, 10)}`,
+          file: f,
+          folderName: `AsistanChat/${bugunStr}`,
           adSoyad: profile?.ad_soyad || 'Asistan',
-          date: new Date().toISOString().slice(0, 10),
+          date: bugunStr,
+          compress: isGorsel,
         })
-        belgeUrl = driveRes?.url || ''
+        if (driveRes?.url) belgeUrls.push(driveRes.url)
       }
+      const belgeUrl = belgeUrls[0] || ''
 
       // Gün değiştiyse gönderim öncesinde eski günün mesajlarını otomatik temizle
       const bugunMevcut = bugununMesajlariniFiltrele(mesajlar)
@@ -337,8 +362,9 @@ export default function OtomasyonMerkezi() {
       const kullaniciMesaji = {
         id: `msg-u-${Date.now()}`,
         rol: 'kullanici',
-        metin: metin || '(Belge / Görsel gönderildi)',
+        metin: metin || `(${dosyaListesiKopya.length} Belge / Görsel gönderildi)`,
         belgeUrl,
+        belgeUrls,
         tarih: new Date().toISOString(),
       }
       const yeniMesajlar1 = [...bugunMevcut, kullaniciMesaji].slice(-60)
@@ -347,8 +373,9 @@ export default function OtomasyonMerkezi() {
 
       const sonuc = await asistanMesajAnalizEt({
         metin,
-        dosya: dosyaKopya,
+        dosyalar: dosyaListesiKopya,
         belgeUrl,
+        belgeUrls,
         santiyeler,
         sohbetGecmisi: bugunMevcut,
         ajanKonfig,
@@ -715,17 +742,24 @@ export default function OtomasyonMerkezi() {
                       : m.ajanEtiket}
                   </div>
                 )}
-                {m.belgeUrl && (
-                  <div style={{ marginBottom: 6 }}>
-                    <button
-                      type="button"
-                      onClick={() => setOnizlemeUrl(m.belgeUrl)}
-                      style={{ padding: '4px 9px', borderRadius: 7, border: '1px solid rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.18)', color: '#FFFFFF', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
-                    >
-                      📎 Ekli Görseli Gör
-                    </button>
-                  </div>
-                )}
+                {(() => {
+                  const mUrls = Array.isArray(m.belgeUrls) && m.belgeUrls.length > 0 ? m.belgeUrls : (m.belgeUrl ? [m.belgeUrl] : [])
+                  if (mUrls.length === 0) return null
+                  return (
+                    <div style={{ marginBottom: 6, display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {mUrls.map((u, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setOnizlemeUrl(u)}
+                          style={{ padding: '4px 9px', borderRadius: 7, border: '1px solid rgba(255,255,255,0.35)', background: 'rgba(255,255,255,0.18)', color: '#FFFFFF', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          📎 {mUrls.length > 1 ? `Görsel / Belge ${idx + 1}` : 'Ekli Görseli Gör'}
+                        </button>
+                      ))}
+                    </div>
+                  )
+                })()}
                 <div>{m.metin}</div>
                 {m.taslakSayisi > 0 && (
                   <button
@@ -810,23 +844,32 @@ export default function OtomasyonMerkezi() {
                 </button>
               ))}
             </div>
-            {seciliDosya && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#F0FDFA', border: '1px solid #99F6E4', borderRadius: 10, padding: '6px 10px' }}>
-                {seciliOnizleme && <img src={seciliOnizleme} alt="Önizleme" style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6 }} />}
-                <span style={{ fontSize: 12, fontWeight: 700, color: '#0F766E', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  📎 {seciliDosya.name}
-                </span>
-                <button type="button" onClick={dosyaTemizle} style={{ border: 'none', background: 'transparent', color: '#DC2626', fontWeight: 800, cursor: 'pointer' }}>✕</button>
+            {seciliDosyalar.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, background: '#F0FDFA', border: '1px solid #99F6E4', borderRadius: 10, padding: '6px 8px' }}>
+                {seciliDosyalar.map((oge, idx) => (
+                  <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#FFFFFF', border: '1px solid #CCFBF1', borderRadius: 8, padding: '4px 7px', maxWidth: 190 }}>
+                    {oge.onizleme && <img src={oge.onizleme} alt="Önizleme" style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 5, flexShrink: 0 }} />}
+                    <span style={{ fontSize: 11.5, fontWeight: 700, color: '#0F766E', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {oge.file?.name || `Dosya ${idx + 1}`}
+                    </span>
+                    <button type="button" onClick={() => tekDosyaKaldir(idx)} style={{ border: 'none', background: 'transparent', color: '#DC2626', fontWeight: 800, cursor: 'pointer', padding: 0 }}>✕</button>
+                  </div>
+                ))}
+                {seciliDosyalar.length > 1 && (
+                  <button type="button" onClick={dosyaTemizle} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', color: '#DC2626', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>
+                    Tümünü Temizle
+                  </button>
+                )}
               </div>
             )}
 
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               <label
-                title="Fotoğraf, fiş, kartvizit veya kimlik ekle"
+                title="Tekli veya çoklu fotoğraf, irsaliye, fatura, kimlik ekle"
                 style={{ padding: '9px 11px', borderRadius: 10, border: '1px solid #CBD5E1', background: '#F8FAFC', cursor: 'pointer', fontSize: 15, flexShrink: 0 }}
               >
                 📷
-                <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => { dosyaSec(e.target.files?.[0]); e.target.value = '' }} />
+                <input type="file" accept="image/*,.pdf" multiple style={{ display: 'none' }} onChange={(e) => { dosyalariEkle(e.target.files); e.target.value = '' }} />
               </label>
 
               <button
@@ -840,7 +883,7 @@ export default function OtomasyonMerkezi() {
 
               <input
                 type="text"
-                placeholder="Gider, söz, kartvizit, SGK bildirimi yazın veya soru sorun..."
+                placeholder="Gider, anlaşma, sipariş, çoklu kimlik/irsaliye ekleyin veya soru sorun..."
                 value={girdi}
                 onChange={(e) => setGirdi(e.target.value)}
                 disabled={gonderiliyor}
@@ -849,7 +892,7 @@ export default function OtomasyonMerkezi() {
 
               <button
                 type="submit"
-                disabled={gonderiliyor || (!girdi.trim() && !seciliDosya)}
+                disabled={gonderiliyor || (!girdi.trim() && seciliDosyalar.length === 0)}
                 style={{
                   padding: '10px 16px',
                   borderRadius: 10,
@@ -859,7 +902,7 @@ export default function OtomasyonMerkezi() {
                   fontWeight: 800,
                   fontSize: 13,
                   cursor: 'pointer',
-                  opacity: gonderiliyor || (!girdi.trim() && !seciliDosya) ? 0.55 : 1,
+                  opacity: gonderiliyor || (!girdi.trim() && seciliDosyalar.length === 0) ? 0.55 : 1,
                 }}
               >
                 Gönder ➤
@@ -1066,18 +1109,27 @@ export default function OtomasyonMerkezi() {
                     })}
                   </div>
 
-                  {/* Orijinal Mesaj & Ekli Görsel */}
+                  {/* Orijinal Mesaj & Ekli Görseller */}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 11.5, color: '#64748B' }}>
                     <span>💬 Kaynak: &ldquo;{k.orijinalMesaj}&rdquo;</span>
-                    {k.belgeUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setOnizlemeUrl(k.belgeUrl)}
-                        style={{ padding: '4px 10px', borderRadius: 8, border: '1px solid #BAE6FD', background: '#E0F2FE', color: '#0369A1', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
-                      >
-                        📎 Ekli Belgeyi Gör
-                      </button>
-                    )}
+                    {(() => {
+                      const kUrls = Array.isArray(k.belgeUrls) && k.belgeUrls.length > 0 ? k.belgeUrls : (k.belgeUrl ? [k.belgeUrl] : [])
+                      if (kUrls.length === 0) return null
+                      return (
+                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                          {kUrls.map((u, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setOnizlemeUrl(u)}
+                              style={{ padding: '4px 10px', borderRadius: 8, border: '1px solid #BAE6FD', background: '#E0F2FE', color: '#0369A1', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              📎 {kUrls.length > 1 ? `Belge ${idx + 1}` : 'Ekli Belgeyi Gör'}
+                            </button>
+                          ))}
+                        </div>
+                      )
+                    })()}
                   </div>
 
                   {k.sonucMesaj && (
