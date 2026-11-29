@@ -19,6 +19,32 @@ export const KEY_MUHASEBE_BELGELER = 'muhasebe_gelen_belgeler_v1'
 export const KEY_MUHASEBE_BELGE_KONTROL = 'muhasebe_belge_kontrol_v1'
 export const KEY_MUHASEBE_SIPARISLER = 'muhasebe_mal_siparisleri_v1'
 
+export const FATURA_KDV_SECENEKLERI = [
+  { deger: 'belirtilmedi', etiket: 'KDV Belirtilmedi' },
+  { deger: 'dahil', etiket: 'KDV Dahil' },
+  { deger: 'haric', etiket: 'KDV Dahil Değil' },
+  { deger: 'arti_20', etiket: '+%20' },
+  { deger: 'arti_10', etiket: '+%10' },
+  { deger: 'arti_1', etiket: '+%1' },
+  { deger: 'arti_0', etiket: '+%0' },
+]
+
+const faturaKdvSecimiGetir = (f) => {
+  if (f?.kdvSecimi) return f.kdvSecimi
+  if (!f?.kdvDurum && !f?.kdvOrani) return 'belirtilmedi'
+  if (f.kdvDurum === 'dahil') return 'dahil'
+  if (f.kdvDurum === 'haric') {
+    if (['20', '10', '1', '0'].includes(String(f.kdvOrani))) return `arti_${f.kdvOrani}`
+    return 'haric'
+  }
+  return 'belirtilmedi'
+}
+
+const faturaKdvEtiketi = (f) => {
+  const secim = faturaKdvSecimiGetir(f)
+  return FATURA_KDV_SECENEKLERI.find((x) => x.deger === secim)?.etiket || 'KDV Belirtilmedi'
+}
+
 const bugun = () => new Date().toISOString().slice(0, 10)
 
 const tarihTR = (str) => {
@@ -84,8 +110,7 @@ export default function Muhasebe() {
     vergiNo: '',
     santiyeId: '',
     tutar: '',
-    kdvOrani: '20',
-    kdvDurum: 'haric', // 'haric' | 'dahil'
+    kdvSecimi: 'belirtilmedi', // 'belirtilmedi' | 'dahil' | 'haric' | 'arti_20' | 'arti_10' | 'arti_1' | 'arti_0'
     tarih: bugun(),
     aciklama: '',
     belgeler: [],
@@ -362,8 +387,7 @@ export default function Muhasebe() {
       vergiNo: '',
       santiyeId: aktifSantiye?.id || '',
       tutar: '',
-      kdvOrani: '20',
-      kdvDurum: 'haric',
+      kdvSecimi: 'belirtilmedi',
       tarih: bugun(),
       aciklama: '',
       belgeler: [],
@@ -385,8 +409,7 @@ export default function Muhasebe() {
       santiyeId: fForm.santiyeId || '',
       santiyeAd: fForm.santiyeId ? santiyeAdiBul(fForm.santiyeId) : 'Genel',
       tutar: Number(String(fForm.tutar || '0').replace(',', '.')) || 0,
-      kdvOrani: fForm.kdvOrani,
-      kdvDurum: fForm.kdvDurum,
+      kdvSecimi: fForm.kdvSecimi || 'belirtilmedi',
       tarih: fForm.tarih || bugun(),
       aciklama: fForm.aciklama.trim(),
       belgeler: fForm.belgeler || [],
@@ -482,15 +505,18 @@ export default function Muhasebe() {
         return {
           id: `sevk-${p.id}`,
           kaynak: 'sevkiyat',
-          belgeTuru: (p.malzeme || '').toLocaleLowerCase('tr-TR').includes('beton') ? 'Beton İrsaliyesi' : 'İrsaliye',
+          belgeTuru: (p.kayitTuru === 'beton' || (p.malzeme || '').toLocaleLowerCase('tr-TR').includes('beton')) ? 'Beton İrsaliyesi' : 'İrsaliye',
           santiyeId: p.santiyeId || '',
           santiyeAd: p.santiyeAdi || santiyeAdiBul(p.santiyeId),
           tedarikci: p.tedarikci || 'Belirtilmemiş',
           malzeme: p.malzeme || 'Malzeme Teslimatı',
-          teslimAlan: p.teslimAlan || p.ekleyen || 'Belirtilmemiş',
-          tarih: (p.kabulTarihi || p.tarih || '').slice(0, 10),
-          notMetni: p.kabulNotu || p.sahaNotu || '',
-          belgeler: fotoListesi.map((url, idx) => ({ url, ad: `İrsaliye ${idx + 1}` })),
+          teslimAlan: p.teslimAlan || p.planlayan || p.ekleyen || 'Belirtilmemiş',
+          tarih: (p.kabulTarihi || p.teslimTarihi || p.tarih || '').slice(0, 10),
+          notMetni: p.teslimNotu || p.kabulNotu || p.sahaNotu || '',
+          belgeler: fotoListesi.map((url, idx) => ({
+            url,
+            ad: p.dosyaMeta?.[url]?.ad || `İrsaliye / Belge ${idx + 1}`,
+          })),
         }
       })
 
@@ -1149,6 +1175,26 @@ export default function Muhasebe() {
           {/* ========================================================= */}
           {aktifSekme === 'fatura' && (
             <div>
+              <div style={{
+                background: '#EFF6FF',
+                border: '1px solid #BFDBFE',
+                borderRadius: 12,
+                padding: '10px 14px',
+                marginBottom: 12,
+                fontSize: 12.5,
+                color: '#1E3A8A',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8,
+                lineHeight: 1.45,
+              }}>
+                <span style={{ fontSize: 16 }}>ℹ️</span>
+                <div>
+                  <strong>Daire Satış &amp; İade Faturası Bilgilendirme Modülü:</strong>{' '}
+                  Bu sayfa, <strong>daire satış faturaları</strong> veya <strong>iade faturalarının</strong> kesimi için muhasebeye bilgi ve talimat iletme amaçlı kullanılır.
+                </div>
+              </div>
+
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
@@ -1237,7 +1283,7 @@ export default function Muhasebe() {
                     <div>
                       <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Fatura Türü</label>
                       <select value={fForm.tip} onChange={(e) => setFForm({ ...fForm, tip: e.target.value })} style={{ width: '100%' }}>
-                        <option value="kesilecek">📤 Kesilecek Fatura (Satış / Hakediş)</option>
+                        <option value="kesilecek">📤 Daire Satış / Kesilecek Fatura</option>
                         <option value="iade">↩️ İade Faturası</option>
                       </select>
                     </div>
@@ -1269,19 +1315,12 @@ export default function Muhasebe() {
                     </div>
 
                     <div>
-                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>KDV</label>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <select value={fForm.kdvOrani} onChange={(e) => setFForm({ ...fForm, kdvOrani: e.target.value })} style={{ flex: 1 }}>
-                          <option value="20">%20</option>
-                          <option value="10">%10</option>
-                          <option value="1">%1</option>
-                          <option value="0">%0</option>
-                        </select>
-                        <select value={fForm.kdvDurum} onChange={(e) => setFForm({ ...fForm, kdvDurum: e.target.value })} style={{ flex: 1 }}>
-                          <option value="haric">+ KDV</option>
-                          <option value="dahil">KDV Dahil</option>
-                        </select>
-                      </div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>KDV Seçimi</label>
+                      <select value={fForm.kdvSecimi} onChange={(e) => setFForm({ ...fForm, kdvSecimi: e.target.value })} style={{ width: '100%' }}>
+                        {FATURA_KDV_SECENEKLERI.map((opt) => (
+                          <option key={opt.deger} value={opt.deger}>{opt.etiket}</option>
+                        ))}
+                      </select>
                     </div>
 
                     <div>
@@ -1370,7 +1409,7 @@ export default function Muhasebe() {
                       </div>
 
                       <div style={{ fontSize: 16, fontWeight: 800, color: '#0F172A' }}>
-                        {paraFormatla(f.tutar)} ₺ <span style={{ fontSize: 11.5, color: '#64748B', fontWeight: 600 }}>({f.kdvDurum === 'dahil' ? `KDV %${f.kdvOrani} Dahil` : `+ %${f.kdvOrani} KDV`})</span>
+                        {paraFormatla(f.tutar)} ₺ <span style={{ fontSize: 11.5, color: '#64748B', fontWeight: 600 }}>({faturaKdvEtiketi(f)})</span>
                       </div>
                     </div>
 
@@ -1439,8 +1478,7 @@ export default function Muhasebe() {
                               vergiNo: f.vergiNo || '',
                               santiyeId: f.santiyeId || '',
                               tutar: String(f.tutar || ''),
-                              kdvOrani: f.kdvOrani || '20',
-                              kdvDurum: f.kdvDurum || 'haric',
+                              kdvSecimi: faturaKdvSecimiGetir(f),
                               tarih: f.tarih || bugun(),
                               aciklama: f.aciklama || '',
                               belgeler: f.belgeler || [],

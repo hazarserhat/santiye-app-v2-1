@@ -311,7 +311,7 @@ const MODUL_SEMA_ACIKLAMA = {
   soz_not: '- "soz_not": { tur ("soz" veya "not"), kategori ("Malik"|"Taşeron"|"Ödeme"|"Genel"), kisi, santiyeAd, terminTarihi (YYYY-MM-DD veya ""), icerik }',
   gorev: '- "gorev": { baslik, santiyeAd, oncelik ("kirmizi"|"turuncu"|"sari"|"yesil") }',
   muhasebe_calisan: '- "muhasebe_calisan": { adSoyad, tcNo, telefon, taseronAd, santiyeAd, islemTuru ("giris"|"cikis"|"aktif"), girisTarihi (YYYY-MM-DD), cikisTarihi, gosterilecekGun, notMetni }',
-  muhasebe_fatura: '- "muhasebe_fatura": { tip ("kesilecek"|"iade"), firmaAd, vergiNo, santiyeAd, tutar (sayı veya ""), kdvOrani ("20"|"10"|"1"|"0"|""), kdvDurum ("haric"|"dahil"|""), tarih (YYYY-MM-DD), aciklama }',
+  muhasebe_fatura: '- "muhasebe_fatura": { tip ("kesilecek"|"iade" — daire satış veya iade faturası kesim bilgisi), firmaAd, vergiNo, santiyeAd, tutar (sayı veya ""), kdvSecimi ("belirtilmedi"|"dahil"|"haric"|"arti_20"|"arti_10"|"arti_1"|"arti_0"), tarih (YYYY-MM-DD), aciklama }',
   muhasebe_belge: '- "muhasebe_belge": { belgeTuru ("İrsaliye"|"Fatura"|"Beton İrsaliyesi"), santiyeAd, tedarikci, malzeme, teslimAlan, tarih (YYYY-MM-DD), notMetni }',
   yarisi_bizden: '- "yarisi_bizden": { santiyeAd, binaNo, notMetni }',
 }
@@ -1329,6 +1329,14 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
   // 13) MUHASEBE FATURA
   if (hedef === 'muhasebe_fatura') {
     const mevcut = await operasyonVerisiYukle(KEY_MUHASEBE_FATURALAR, [])
+    const gecerliKdvler = ['belirtilmedi', 'dahil', 'haric', 'arti_20', 'arti_10', 'arti_1', 'arti_0']
+    let kdvSecimi = gecerliKdvler.includes(v.kdvSecimi) ? v.kdvSecimi : ''
+    if (!kdvSecimi) {
+      if (v.kdvDurum === 'dahil') kdvSecimi = 'dahil'
+      else if (v.kdvDurum === 'haric' && ['20', '10', '1', '0'].includes(String(v.kdvOrani))) kdvSecimi = `arti_${v.kdvOrani}`
+      else if (v.kdvDurum === 'haric') kdvSecimi = 'haric'
+      else kdvSecimi = 'belirtilmedi'
+    }
     const yeni = {
       id: `fat-${Date.now()}`,
       tip: v.tip === 'iade' ? 'iade' : 'kesilecek',
@@ -1337,8 +1345,7 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       santiyeId: santiye?.id || '',
       santiyeAd: santiye?.ad || v.santiyeAd || 'Genel',
       tutar: sayiOku(v.tutar),
-      kdvOrani: String(v.kdvOrani || '20'),
-      kdvDurum: v.kdvDurum === 'dahil' ? 'dahil' : 'haric',
+      kdvSecimi,
       tarih: v.tarih || bugun(),
       aciklama: v.aciklama || '',
       belgeler: kayit.belgeUrl ? [{ url: kayit.belgeUrl, ad: 'Fatura Belgesi' }] : [],
@@ -1347,7 +1354,7 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       olusturmaTarihi: new Date().toISOString(),
     }
     await operasyonVerisiKaydet(KEY_MUHASEBE_FATURALAR, [yeni, ...(Array.isArray(mevcut) ? mevcut : [])])
-    return { mesaj: `Muhasebe → Fatura İşlemleri (${yeni.tip === 'iade' ? 'İade' : 'Kesilecek'}) sekmesine eklendi`, kayitId: yeni.id }
+    return { mesaj: `Muhasebe → Fatura İşlemleri (${yeni.tip === 'iade' ? 'İade' : 'Daire Satış / Kesilecek'}) sekmesine eklendi`, kayitId: yeni.id }
   }
 
   // 14) MUHASEBE BELGE / İRSALİYE

@@ -1,8 +1,16 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useSite } from '../context/SiteContext'
 import { useAuth } from '../context/AuthContext'
-import { uploadToGoogleDrive, moveToSilinenler, getGoogleDriveInlineImageUrl } from '../lib/googleDrive'
+import { uploadToGoogleDrive, moveToSilinenler, getGoogleDriveInlineImageUrl, getGoogleDriveViewUrl } from '../lib/googleDrive'
 import { operasyonVerisiYukle, operasyonVerisiKaydet } from '../lib/operasyonKayit'
+
+const BETON_SINIFLARI = ['C25', 'C30', 'C35', 'C40', 'Grobeton', 'Şap', 'Diğer']
+
+const isBelgeDosyasi = (url, metaMap = {}) => {
+  if (metaMap?.[url]?.isBelge) return true
+  const u = String(url || '').toLowerCase()
+  return u.includes('.pdf') || u.includes('.doc') || u.includes('.xls') || u.includes('.xlsx')
+}
 
 const bugun = () => new Date().toISOString().slice(0, 10)
 
@@ -76,17 +84,23 @@ export default function SevkiyatPlanlama() {
   const [acikDetayKartlari, setAcikDetayKartlari] = useState({})
   const [buyukFotoUrl, setBuyukFotoUrl] = useState(null)
 
-  // Yeni Sevkiyat Planla / Doğrudan Kabul / Düzenle Modalı State'leri
+  // Yeni Sevkiyat Planla / Doğrudan Kabul / Beton Dökümü / Düzenle Modalı State'leri
   const [yeniPlanModalAcik, setYeniPlanModalAcik] = useState(false)
   const [duzenlenenPlanId, setDuzenlenenPlanId] = useState(null)
   const [modalIslemTipi, setModalIslemTipi] = useState('planla') // 'planla' | 'dogrudan_kabul'
+  const [formKayitTuru, setFormKayitTuru] = useState('malzeme') // 'malzeme' | 'beton'
   const [formSantiyeId, setFormSantiyeId] = useState('')
   const [formMalzeme, setFormMalzeme] = useState('')
+  const [formBetonSinifi, setFormBetonSinifi] = useState('C30')
+  const [formBetonM3, setFormBetonM3] = useState('')
+  const [formDokumBolgesi, setFormDokumBolgesi] = useState('')
+  const [formPompaBilgi, setFormPompaBilgi] = useState('')
   const [formTedarikci, setFormTedarikci] = useState('')
   const [formTarih, setFormTarih] = useState(bugun())
   const [formSahaNotu, setFormSahaNotu] = useState('')
   const [formKabulNotu, setFormKabulNotu] = useState('')
   const [formFotograflar, setFormFotograflar] = useState([])
+  const [formDosyaMeta, setFormDosyaMeta] = useState({})
   const [formEksikVar, setFormEksikVar] = useState(false)
   const [formEksikDetay, setFormEksikDetay] = useState('')
 
@@ -94,6 +108,7 @@ export default function SevkiyatPlanlama() {
   const [kabulModalAcik, setKabulModalAcik] = useState(false)
   const [kabulHedefPlan, setKabulHedefPlan] = useState(null)
   const [kabulFotograflar, setKabulFotograflar] = useState([])
+  const [kabulDosyaMeta, setKabulDosyaMeta] = useState({})
   const [kabulEksikVar, setKabulEksikVar] = useState(false)
   const [kabulEksikDetay, setKabulEksikDetay] = useState('')
   const [kabulNotu, setKabulNotu] = useState('')
@@ -257,32 +272,40 @@ export default function SevkiyatPlanlama() {
   const [fotoYukleniyorId, setFotoYukleniyorId] = useState(null)
   const [modalFotoYukleniyor, setModalFotoYukleniyor] = useState(false)
 
-  // Çoklu dosyayı Google Drive'a yükleme yardımcısı
-  const dosyalariDriveaYukle = async (files, santiyeAdi = 'Genel', malzemeBilgi = 'Malzeme', tarihBilgi = null) => {
+  // Çoklu dosya (görsel / PDF / belge) Google Drive'a yükleme yardımcısı
+  const dosyalariDriveaYukle = async (files, santiyeAdi = 'Genel', malzemeBilgi = 'Malzeme', tarihBilgi = null, kayitTuru = 'malzeme') => {
     const dosyaListesi = Array.from(files || [])
-    if (dosyaListesi.length === 0) return []
+    if (dosyaListesi.length === 0) return { urls: [], meta: {} }
 
-    const folderName = `Sevkiyatlar/${santiyeAdi || 'Genel'}`
-    const kisaMalzeme = (malzemeBilgi || 'Malzeme').substring(0, 25).trim()
-    const adSoyad = `Sevkiyat-${kisaMalzeme}`
+    const klasorKok = kayitTuru === 'beton' ? 'BetonDokumu' : 'Sevkiyatlar'
+    const folderName = `${klasorKok}/${santiyeAdi || 'Genel'}`
+    const kisaMalzeme = (malzemeBilgi || (kayitTuru === 'beton' ? 'Beton' : 'Malzeme')).substring(0, 25).trim()
+    const adSoyad = `${kayitTuru === 'beton' ? 'Beton' : 'Sevkiyat'}-${kisaMalzeme}`
     const yuklenenUrls = []
+    const yeniMeta = {}
 
     for (const file of dosyaListesi) {
+      const isGorsel = String(file.type || '').startsWith('image/')
       const driveSonuc = await uploadToGoogleDrive({
         file,
         folderName,
         adSoyad,
-        date: tarihBilgi || bugun()
+        date: tarihBilgi || bugun(),
+        compress: isGorsel,
       })
       if (driveSonuc?.url) {
         yuklenenUrls.push(driveSonuc.url)
+        yeniMeta[driveSonuc.url] = {
+          ad: file.name || 'Belge',
+          isBelge: !isGorsel,
+        }
       }
     }
 
-    return yuklenenUrls
+    return { urls: yuklenenUrls, meta: yeniMeta }
   }
 
-  // Kart içine doğrudan toplu görsel yükle (Google Drive Entegrasyonlu)
+  // Kart içine doğrudan toplu görsel/belge yükle (Google Drive Entegrasyonlu)
   const handleKartGorselYukle = async (planId, e) => {
     const files = e.target.files
     if (!files || files.length === 0) return
@@ -292,11 +315,12 @@ export default function SevkiyatPlanlama() {
     setFotoYukleniyorId(planId)
 
     try {
-      const yeniUrls = await dosyalariDriveaYukle(
+      const { urls: yeniUrls, meta: yeniMeta } = await dosyalariDriveaYukle(
         files,
         santiyeAdi,
         hedefPlan?.malzeme || 'Sevkiyat',
-        hedefPlan?.tarih || bugun()
+        hedefPlan?.tarih || bugun(),
+        hedefPlan?.kayitTuru || 'malzeme'
       )
       if (yeniUrls.length > 0) {
         const guncel = planListesi.map(p => {
@@ -304,7 +328,8 @@ export default function SevkiyatPlanlama() {
             const mevcutlar = p.fotograflar || (p.irsaliyeFoto ? [p.irsaliyeFoto] : [])
             return {
               ...p,
-              fotograflar: [...mevcutlar, ...yeniUrls]
+              fotograflar: [...mevcutlar, ...yeniUrls],
+              dosyaMeta: { ...(p.dosyaMeta || {}), ...yeniMeta },
             }
           }
           return p
@@ -312,14 +337,14 @@ export default function SevkiyatPlanlama() {
         planlariKaydet(guncel)
       }
     } catch (err) {
-      alert('Görsel Google Drive\'a yüklenemedi: ' + err.message)
+      alert('Belge / görsel Google Drive\'a yüklenemedi: ' + err.message)
     } finally {
       setFotoYukleniyorId(null)
       if (e.target) e.target.value = ''
     }
   }
 
-  // Modal içinde görsel seçildiğinde doğrudan Google Drive'a yükle
+  // Modal içinde çoklu görsel/belge seçildiğinde doğrudan Google Drive'a yükle
   const handleModalGorselSec = async (e, hedefTip = 'plan') => {
     const files = e.target.files
     if (!files || files.length === 0) return
@@ -327,39 +352,47 @@ export default function SevkiyatPlanlama() {
     setModalFotoYukleniyor(true)
     try {
       if (hedefTip === 'kabul' && kabulHedefPlan) {
-        const yeniUrls = await dosyalariDriveaYukle(
+        const { urls: yeniUrls, meta: yeniMeta } = await dosyalariDriveaYukle(
           files,
           kabulHedefPlan.santiyeAdi || aktifSantiye?.ad || 'Genel',
           kabulHedefPlan.malzeme || 'Kabul',
-          bugun()
+          bugun(),
+          kabulHedefPlan.kayitTuru || 'malzeme'
         )
         setKabulFotograflar(prev => [...prev, ...yeniUrls])
+        setKabulDosyaMeta(prev => ({ ...prev, ...yeniMeta }))
       } else {
         const seciliS = santiyeler.find(s => s.id === formSantiyeId) || aktifSantiye
-        const yeniUrls = await dosyalariDriveaYukle(
+        const baslikMetin = formKayitTuru === 'beton'
+          ? `Beton ${formBetonSinifi} ${formDokumBolgesi || ''}`.trim()
+          : (formMalzeme || 'Sevkiyat')
+        const { urls: yeniUrls, meta: yeniMeta } = await dosyalariDriveaYukle(
           files,
           seciliS?.ad || 'Genel',
-          formMalzeme || 'Sevkiyat',
-          formTarih || bugun()
+          baslikMetin,
+          formTarih || bugun(),
+          formKayitTuru
         )
         setFormFotograflar(prev => [...prev, ...yeniUrls])
+        setFormDosyaMeta(prev => ({ ...prev, ...yeniMeta }))
       }
     } catch (err) {
-      alert('Görsel Google Drive\'a yüklenemedi: ' + err.message)
+      alert('Belge / görsel Google Drive\'a yüklenemedi: ' + err.message)
     } finally {
       setModalFotoYukleniyor(false)
       if (e.target) e.target.value = ''
     }
   }
 
-  // Kart içinden tekil görsel sil (Google Drive Silinenler Klasörüne Taşır)
+  // Kart içinden tekil görsel/belge sil (Google Drive Silinenler Klasörüne Taşır)
   const handleKartGorselSil = async (planId, fotoIndex) => {
-    if (!window.confirm('Bu görseli silmek istediğinize emin misiniz?')) return
+    if (!window.confirm('Bu görseli / belgeyi silmek istediğinize emin misiniz?')) return
 
     const hedefPlan = planListesi.find(p => p.id === planId)
     const mevcutlar = hedefPlan?.fotograflar || (hedefPlan?.irsaliyeFoto ? [hedefPlan.irsaliyeFoto] : [])
     const silinecekUrl = mevcutlar[fotoIndex]
     const santiyeAdi = hedefPlan?.santiyeAdi || aktifSantiye?.ad || 'Genel'
+    const klasorKok = hedefPlan?.kayitTuru === 'beton' ? 'BetonDokumu' : 'Sevkiyatlar'
 
     const guncel = planListesi.map(p => {
       if (p.id === planId) {
@@ -376,7 +409,7 @@ export default function SevkiyatPlanlama() {
 
     if (silinecekUrl) {
       try {
-        await moveToSilinenler(silinecekUrl, `Sevkiyatlar/${santiyeAdi}`)
+        await moveToSilinenler(silinecekUrl, `${klasorKok}/${santiyeAdi}`)
       } catch (err) {
         console.warn('Silinenlere taşıma hatası:', err)
       }
@@ -384,19 +417,25 @@ export default function SevkiyatPlanlama() {
   }
 
   // Yeni Kayıt Modalı Aç
-  const modalAc = (tip) => {
+  const modalAc = (tip, tur = 'malzeme') => {
     setDuzenlenenPlanId(null)
     if (seciliSantiyeId) {
       setFormSantiyeId(seciliSantiyeId)
     } else if (aktifSantiye?.id) {
       setFormSantiyeId(aktifSantiye.id)
     }
+    setFormKayitTuru(tur)
     setFormMalzeme('')
+    setFormBetonSinifi('C30')
+    setFormBetonM3('')
+    setFormDokumBolgesi('')
+    setFormPompaBilgi('')
     setFormTedarikci('')
     setFormTarih(seciliTarih || bugun())
     setFormSahaNotu('')
     setFormKabulNotu('')
     setFormFotograflar([])
+    setFormDosyaMeta({})
     setFormEksikVar(false)
     setFormEksikDetay('')
     setModalIslemTipi(tip)
@@ -407,22 +446,38 @@ export default function SevkiyatPlanlama() {
   const handlePlanDuzenleAc = (plan) => {
     setDuzenlenenPlanId(plan.id)
     setModalIslemTipi(plan.durum === 'teslim_alindi' ? 'dogrudan_kabul' : 'planla')
+    setFormKayitTuru(plan.kayitTuru === 'beton' ? 'beton' : 'malzeme')
     setFormSantiyeId(plan.santiyeId || aktifSantiye?.id || (santiyeler[0]?.id || ''))
     setFormMalzeme(plan.malzeme || '')
+    setFormBetonSinifi(plan.betonSinifi || 'C30')
+    setFormBetonM3(plan.betonMiktarM3 ? String(plan.betonMiktarM3) : '')
+    setFormDokumBolgesi(plan.dokumBolgesi || '')
+    setFormPompaBilgi(plan.pompaBilgi || '')
     setFormTedarikci(plan.tedarikci === 'Belirtilmedi' ? '' : (plan.tedarikci || ''))
     setFormTarih(plan.tarih || bugun())
     setFormSahaNotu(plan.sahaNotu || '')
     setFormKabulNotu(plan.teslimNotu || '')
     setFormFotograflar(plan.fotograflar || (plan.irsaliyeFoto ? [plan.irsaliyeFoto] : []))
+    setFormDosyaMeta(plan.dosyaMeta || {})
     setFormEksikVar(!!plan.teslimEksikVar)
     setFormEksikDetay(plan.teslimEksikDetay || '')
     setYeniPlanModalAcik(true)
   }
 
-  // Yeni Plan / Doğrudan Kabul / Düzenleme Kaydet
+  // Yeni Plan / Doğrudan Kabul / Beton Dökümü / Düzenleme Kaydet
   const handlePlanVeyaKabulKaydet = (e) => {
     e.preventDefault()
-    if (!formMalzeme.trim()) return
+    const betonMu = formKayitTuru === 'beton'
+    const olusanMalzeme = betonMu
+      ? [
+          'Beton Dökümü',
+          formBetonSinifi || 'C30',
+          formBetonM3 ? `${formBetonM3} m³` : '',
+          formDokumBolgesi.trim(),
+        ].filter(Boolean).join(' • ')
+      : formMalzeme.trim()
+
+    if (!olusanMalzeme) return
 
     const hedefSantiyeId = formSantiyeId || seciliSantiyeId || aktifSantiye?.id || (santiyeler[0]?.id || '')
     const seciliS = santiyeler.find(s => s.id === hedefSantiyeId) || aktifSantiye
@@ -430,6 +485,21 @@ export default function SevkiyatPlanlama() {
     const saatFormat = suAn.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })
     const simdiIso = suAn.toISOString()
     const kabulMu = modalIslemTipi === 'dogrudan_kabul'
+    const betonAlanlari = betonMu
+      ? {
+          kayitTuru: 'beton',
+          betonSinifi: formBetonSinifi || 'C30',
+          betonMiktarM3: parseFloat(String(formBetonM3 || '').replace(',', '.')) || 0,
+          dokumBolgesi: formDokumBolgesi.trim(),
+          pompaBilgi: formPompaBilgi.trim(),
+        }
+      : {
+          kayitTuru: 'malzeme',
+          betonSinifi: '',
+          betonMiktarM3: 0,
+          dokumBolgesi: '',
+          pompaBilgi: '',
+        }
 
     if (duzenlenenPlanId) {
       // DÜZENLEME MODU
@@ -437,13 +507,15 @@ export default function SevkiyatPlanlama() {
         if (p.id === duzenlenenPlanId) {
           return {
             ...p,
+            ...betonAlanlari,
             tarih: formTarih || p.tarih || bugun(),
             santiyeId: hedefSantiyeId,
             santiyeAdi: seciliS?.ad || p.santiyeAdi || 'Şantiye',
-            malzeme: formMalzeme.trim(),
+            malzeme: olusanMalzeme,
             tedarikci: formTedarikci.trim() || 'Belirtilmedi',
             sahaNotu: formSahaNotu.trim(),
             fotograflar: formFotograflar,
+            dosyaMeta: formDosyaMeta,
             irsaliyeFoto: '',
             durum: kabulMu ? 'teslim_alindi' : 'bekliyor',
             ...(kabulMu ? {
@@ -465,14 +537,16 @@ export default function SevkiyatPlanlama() {
     } else {
       // YENİ KAYIT MODU
       const yeniKayit = {
-        id: (kabulMu ? 'kabul-' : 'plan-') + Date.now(),
+        id: (betonMu ? 'beton-' : kabulMu ? 'kabul-' : 'plan-') + Date.now(),
+        ...betonAlanlari,
         tarih: formTarih || seciliTarih || bugun(),
         santiyeId: hedefSantiyeId,
         santiyeAdi: seciliS?.ad || 'Şantiye',
-        malzeme: formMalzeme.trim(),
+        malzeme: olusanMalzeme,
         tedarikci: formTedarikci.trim() || 'Belirtilmedi',
         sahaNotu: formSahaNotu.trim(),
         fotograflar: formFotograflar,
+        dosyaMeta: formDosyaMeta,
         durum: kabulMu ? 'teslim_alindi' : 'bekliyor',
         dogrudanKabul: kabulMu,
         planlayanId: profile?.id || null,
@@ -491,17 +565,23 @@ export default function SevkiyatPlanlama() {
     }
 
     setDuzenlenenPlanId(null)
+    setFormKayitTuru('malzeme')
     setFormMalzeme('')
+    setFormBetonSinifi('C30')
+    setFormBetonM3('')
+    setFormDokumBolgesi('')
+    setFormPompaBilgi('')
     setFormTedarikci('')
     setFormSahaNotu('')
     setFormKabulNotu('')
     setFormFotograflar([])
+    setFormDosyaMeta({})
     setFormEksikVar(false)
     setFormEksikDetay('')
     setYeniPlanModalAcik(false)
   }
 
-  // Kaydı Sil (Varsa Görselleri Google Drive Silinenler Klasörüne Taşır)
+  // Kaydı Sil (Varsa Görselleri/Belgeleri Google Drive Silinenler Klasörüne Taşır)
   const handlePlanSil = async (id) => {
     if (!window.confirm('Bu sevkiyat kaydını silmek istediğinize emin misiniz?')) return
 
@@ -511,9 +591,10 @@ export default function SevkiyatPlanlama() {
     const fotolar = silinecek?.fotograflar || (silinecek?.irsaliyeFoto ? [silinecek.irsaliyeFoto] : [])
     if (fotolar.length > 0) {
       const santiyeAdi = silinecek?.santiyeAdi || aktifSantiye?.ad || 'Genel'
+      const klasorKok = silinecek?.kayitTuru === 'beton' ? 'BetonDokumu' : 'Sevkiyatlar'
       for (const url of fotolar) {
         try {
-          await moveToSilinenler(url, `Sevkiyatlar/${santiyeAdi}`)
+          await moveToSilinenler(url, `${klasorKok}/${santiyeAdi}`)
         } catch (err) {
           console.warn('Silinenlere taşıma hatası:', err)
         }
@@ -527,6 +608,7 @@ export default function SevkiyatPlanlama() {
     setKabulEksikVar(!!plan.teslimEksikVar)
     setKabulEksikDetay(plan.teslimEksikDetay || '')
     setKabulFotograflar([])
+    setKabulDosyaMeta({})
     setKabulNotu(plan.teslimNotu || '')
     setKabulModalAcik(true)
   }
@@ -552,7 +634,8 @@ export default function SevkiyatPlanlama() {
           teslimNotu: kabulNotu.trim(),
           teslimEksikVar: kabulEksikVar,
           teslimEksikDetay: kabulEksikVar ? kabulEksikDetay.trim() : '',
-          fotograflar: [...mevcutFotolar, ...kabulFotograflar]
+          fotograflar: [...mevcutFotolar, ...kabulFotograflar],
+          dosyaMeta: { ...(p.dosyaMeta || {}), ...kabulDosyaMeta },
         }
       }
       return p
@@ -610,24 +693,32 @@ export default function SevkiyatPlanlama() {
       <div className="makine-ust-baslik-alani" style={{ marginBottom: 10 }}>
         <div className="makine-baslik-satiri" style={{ marginBottom: 10 }}>
           <div className="makine-baslik-metin">
-            <h1>🚚 Sevkiyat Planlama & Kabul</h1>
-            <p className="makine-alt-bilgi">Planlanan sevkiyatlar ve sahaya gelen malzeme kabulleri</p>
+            <h1>🚚 Sevkiyat Planlama &amp; Kabul</h1>
+            <p className="makine-alt-bilgi">Planlanan sevkiyatlar, beton dökümleri ve sahaya gelen malzeme kabulleri</p>
           </div>
         </div>
 
-        {/* TAM GENİŞLİK SİMETRİK AKSİYON BUTONLARI (Kenarlıkla hizalı, boşluksuz) */}
-        <div className="sevkiyat-ust-aksiyon-ikili">
+        {/* TAM GENİŞLİK SİMETRİK AKSİYON BUTONLARI */}
+        <div className="sevkiyat-ust-aksiyon-ikili" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))' }}>
           <button
             type="button"
             className="tema-ana-aksiyon-btn"
-            onClick={() => modalAc('planla')}
+            onClick={() => modalAc('planla', 'malzeme')}
           >
             ➕ Sevkiyat Planla
           </button>
           <button
             type="button"
             className="tema-ana-aksiyon-btn"
-            onClick={() => modalAc('dogrudan_kabul')}
+            onClick={() => modalAc('planla', 'beton')}
+            style={{ background: '#0F766E', borderColor: '#0F766E' }}
+          >
+            🏗️ Beton Dökümü
+          </button>
+          <button
+            type="button"
+            className="tema-ana-aksiyon-btn"
+            onClick={() => modalAc('dogrudan_kabul', 'malzeme')}
           >
             ✓ Doğrudan Kabul
           </button>
@@ -889,6 +980,11 @@ export default function SevkiyatPlanlama() {
                         <span className="santiye-renk-noktasi" style={{ backgroundColor: santiyeRengi }} />
                         {plan.santiyeAdi}
                       </span>
+                      {plan.kayitTuru === 'beton' && (
+                        <span style={{ fontSize: 11, fontWeight: 800, padding: '2px 8px', borderRadius: 999, background: '#E0F2FE', color: '#0369A1', border: '1px solid #BAE6FD' }}>
+                          🏗️ Beton Dökümü
+                        </span>
+                      )}
                       <span className="dokum-tarih-rozet">📅 {tarihFormatlaTR(plan.tarih)}</span>
                       {teslimAlindiMi ? (
                         <span
@@ -902,7 +998,9 @@ export default function SevkiyatPlanlama() {
                       )}
                     </div>
 
-                    <h3 className="dokum-bolge-baslik">📦 {plan.malzeme}</h3>
+                    <h3 className="dokum-bolge-baslik">
+                      {plan.kayitTuru === 'beton' ? '🏗️' : '📦'} {plan.malzeme}
+                    </h3>
 
                     <div className="dokum-santral-bilgi" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
                       {!plan.dogrudanKabul && (
@@ -982,9 +1080,28 @@ export default function SevkiyatPlanlama() {
                   <div className="dokum-genisleyen-detay-alani animasyonlu-acilis">
                     <div className="kup-kirim-seridi" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6, marginBottom: 0 }}>
                       <div className="kirim-tarih-kutu">
-                        <span className="kirim-etiket">🏢 Tedarikçi / Firma:</span>
+                        <span className="kirim-etiket">{plan.kayitTuru === 'beton' ? '🏭 Beton Santrali:' : '🏢 Tedarikçi / Firma:'}</span>
                         <strong className="kirim-tarih">{plan.tedarikci || 'Belirtilmedi'}</strong>
                       </div>
+
+                      {plan.kayitTuru === 'beton' && (
+                        <>
+                          {(plan.betonSinifi || plan.betonMiktarM3 > 0) && (
+                            <div className="kirim-tarih-kutu">
+                              <span className="kirim-etiket">🧱 Beton Bilgisi:</span>
+                              <strong className="kirim-tarih">
+                                {[plan.betonSinifi, plan.betonMiktarM3 > 0 ? `${plan.betonMiktarM3} m³` : '', plan.dokumBolgesi].filter(Boolean).join(' • ')}
+                              </strong>
+                            </div>
+                          )}
+                          {plan.pompaBilgi && (
+                            <div className="kirim-tarih-kutu">
+                              <span className="kirim-etiket">🚛 Pompa / Mikser:</span>
+                              <strong className="kirim-tarih">{plan.pompaBilgi}</strong>
+                            </div>
+                          )}
+                        </>
+                      )}
 
                       {plan.sahaNotu && (
                         <div className="kirim-tarih-kutu">
@@ -1027,18 +1144,18 @@ export default function SevkiyatPlanlama() {
                       )}
                     </div>
 
-                    {/* GÖRSELLER & İRSALİYE FOTOĞRAFLARI GALERİSİ */}
+                    {/* GÖRSELLER & BELGELER (İRSALİYE / PDF / FOTOĞRAF) GALERİSİ */}
                     {(() => {
                       const tumFotolar = plan.fotograflar || (plan.irsaliyeFoto ? [plan.irsaliyeFoto] : [])
                       return (
                         <div className="dokum-irsaliye-galeri-alani" style={{ marginTop: 10 }}>
                           <div className="galeri-baslik-satiri">
-                            <h4>📸 Görseller ({tumFotolar.length})</h4>
+                            <h4>📎 Görseller &amp; Belgeler ({tumFotolar.length})</h4>
                             <label className="tema-foto-yukle-label" style={{ opacity: fotoYukleniyorId === plan.id ? 0.6 : 1 }}>
-                              {fotoYukleniyorId === plan.id ? '⏳ Drive\'a Yükleniyor...' : '➕ Görsel Ekle'}
+                              {fotoYukleniyorId === plan.id ? '⏳ Drive\'a Yükleniyor...' : '➕ Görsel / Belge Ekle'}
                               <input
                                 type="file"
-                                accept="image/*,application/pdf"
+                                accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
                                 multiple
                                 disabled={fotoYukleniyorId === plan.id}
                                 style={{ display: 'none' }}
@@ -1049,26 +1166,62 @@ export default function SevkiyatPlanlama() {
 
                           {tumFotolar.length > 0 ? (
                             <div className="irsaliye-foto-grid">
-                              {tumFotolar.map((url, fIdx) => (
-                                <div key={fIdx} className="irsaliye-foto-kapsayici">
-                                  <img
-                                    src={getGoogleDriveInlineImageUrl(url)}
-                                    alt={`Görsel ${fIdx + 1}`}
-                                    onClick={() => setBuyukFotoUrl(getGoogleDriveInlineImageUrl(url))}
-                                  />
-                                  <button
-                                    type="button"
-                                    className="foto-sil-mini-btn"
-                                    onClick={() => handleKartGorselSil(plan.id, fIdx)}
-                                    title="Görseli sil"
-                                  >
-                                    ✕
-                                  </button>
-                                </div>
-                              ))}
+                              {tumFotolar.map((url, fIdx) => {
+                                const belgeMi = isBelgeDosyasi(url, plan.dosyaMeta)
+                                const dosyaAd = plan.dosyaMeta?.[url]?.ad || `Belge ${fIdx + 1}`
+                                return (
+                                  <div key={fIdx} className="irsaliye-foto-kapsayici">
+                                    {belgeMi ? (
+                                      <a
+                                        href={getGoogleDriveViewUrl(url)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        style={{
+                                          width: '100%',
+                                          height: '100%',
+                                          minHeight: 74,
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                          gap: 4,
+                                          padding: 6,
+                                          background: '#EFF6FF',
+                                          color: '#1D4ED8',
+                                          textDecoration: 'none',
+                                          fontSize: 11,
+                                          fontWeight: 700,
+                                          textAlign: 'center',
+                                          boxSizing: 'border-box',
+                                        }}
+                                        title={dosyaAd}
+                                      >
+                                        <span style={{ fontSize: 22 }}>📄</span>
+                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+                                          {dosyaAd.slice(0, 16)}
+                                        </span>
+                                      </a>
+                                    ) : (
+                                      <img
+                                        src={getGoogleDriveInlineImageUrl(url)}
+                                        alt={dosyaAd}
+                                        onClick={() => setBuyukFotoUrl(getGoogleDriveInlineImageUrl(url))}
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="foto-sil-mini-btn"
+                                      onClick={() => handleKartGorselSil(plan.id, fIdx)}
+                                      title="Görseli / belgeyi sil"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                )
+                              })}
                             </div>
                           ) : (
-                            <p className="galeri-bos-metin">Bu sevkiyata ait malzeme, araç veya irsaliye görsellerini buraya yükleyebilirsiniz (Google Drive'a kaydedilir).</p>
+                            <p className="galeri-bos-metin">Bu kayda ait birden fazla fotoğraf, irsaliye veya PDF belgeyi buraya yükleyebilirsiniz (Google Drive&apos;a kaydedilir).</p>
                           )}
                         </div>
                       )
@@ -1100,12 +1253,32 @@ export default function SevkiyatPlanlama() {
             <div className="modal-baslik-satiri">
               <h3>
                 {duzenlenenPlanId
-                  ? '✏️ Sevkiyat Kaydını Düzenle'
-                  : modalIslemTipi === 'dogrudan_kabul'
-                    ? '✓ Doğrudan Sevkiyat Kabulü'
-                    : '🚚 Yeni Sevkiyat Planla'}
+                  ? '✏️ Kaydı Düzenle'
+                  : formKayitTuru === 'beton'
+                    ? (modalIslemTipi === 'dogrudan_kabul' ? '🏗️ Doğrudan Beton Dökümü Kabulü' : '🏗️ Beton Dökümü Planla')
+                    : modalIslemTipi === 'dogrudan_kabul'
+                      ? '✓ Doğrudan Sevkiyat Kabulü'
+                      : '🚚 Yeni Sevkiyat Planla'}
               </h3>
               <button type="button" className="modal-kapat-btn" onClick={() => setYeniPlanModalAcik(false)}>✕</button>
+            </div>
+
+            {/* Kayıt Türü Seçici: Malzeme Sevkiyatı vs Beton Dökümü */}
+            <div className="tema-segment-bar" style={{ marginBottom: 8 }}>
+              <button
+                type="button"
+                className={`tema-segment-btn ${formKayitTuru === 'malzeme' ? 'aktif' : ''}`}
+                onClick={() => setFormKayitTuru('malzeme')}
+              >
+                📦 Malzeme Sevkiyatı
+              </button>
+              <button
+                type="button"
+                className={`tema-segment-btn ${formKayitTuru === 'beton' ? 'aktif' : ''}`}
+                onClick={() => setFormKayitTuru('beton')}
+              >
+                🏗️ Beton Dökümü
+              </button>
             </div>
 
             {/* Kenarlıkla arasında boşluk olmayan tam yapışık (flush) mod seçici */}
@@ -1115,7 +1288,7 @@ export default function SevkiyatPlanlama() {
                 className={`tema-segment-btn ${modalIslemTipi === 'planla' ? 'aktif' : ''}`}
                 onClick={() => setModalIslemTipi('planla')}
               >
-                📅 Sevkiyat Planla
+                📅 Planla
               </button>
               <button
                 type="button"
@@ -1142,31 +1315,98 @@ export default function SevkiyatPlanlama() {
                 </select>
               </div>
 
-              {/* 2. Malzeme & Miktar */}
-              <div className="form-tek-satir">
-                <label className="alan-baslik">Malzeme & Miktar:</label>
-                <input
-                  type="text"
-                  placeholder="Örn: 26 Ton Demir, 14 Palet Tuğla..."
-                  value={formMalzeme}
-                  onChange={(e) => setFormMalzeme(e.target.value)}
-                  className="makine-input"
-                  required
-                  autoFocus
-                />
-              </div>
+              {formKayitTuru === 'beton' ? (
+                <>
+                  <div className="form-tek-satir">
+                    <label className="alan-baslik">Döküm Bölgesi:</label>
+                    <input
+                      type="text"
+                      placeholder="Örn: 2. Kat Tabliye, Temel, Kolon..."
+                      value={formDokumBolgesi}
+                      onChange={(e) => setFormDokumBolgesi(e.target.value)}
+                      className="makine-input"
+                      required
+                      autoFocus
+                    />
+                  </div>
 
-              {/* 3. Tedarikçi Firma */}
-              <div className="form-tek-satir">
-                <label className="alan-baslik">Tedarikçi Firma:</label>
-                <input
-                  type="text"
-                  placeholder="Örn: Özçelik Demir, Işıklar..."
-                  value={formTedarikci}
-                  onChange={(e) => setFormTedarikci(e.target.value)}
-                  className="makine-input"
-                />
-              </div>
+                  <div className="form-tek-satir">
+                    <label className="alan-baslik">Beton Sınıfı:</label>
+                    <select
+                      value={formBetonSinifi}
+                      onChange={(e) => setFormBetonSinifi(e.target.value)}
+                      className="makine-select"
+                    >
+                      {BETON_SINIFLARI.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-tek-satir">
+                    <label className="alan-baslik">Miktar (m³):</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      placeholder="Örn: 45"
+                      value={formBetonM3}
+                      onChange={(e) => setFormBetonM3(e.target.value)}
+                      className="makine-input"
+                    />
+                  </div>
+
+                  <div className="form-tek-satir">
+                    <label className="alan-baslik">Beton Santrali:</label>
+                    <input
+                      type="text"
+                      placeholder="Örn: Limak Beton, Akçansa..."
+                      value={formTedarikci}
+                      onChange={(e) => setFormTedarikci(e.target.value)}
+                      className="makine-input"
+                    />
+                  </div>
+
+                  <div className="form-tek-satir">
+                    <label className="alan-baslik">Pompa / Mikser:</label>
+                    <input
+                      type="text"
+                      placeholder="Örn: 42'lik Pompa, 5 Mikser..."
+                      value={formPompaBilgi}
+                      onChange={(e) => setFormPompaBilgi(e.target.value)}
+                      className="makine-input"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* 2. Malzeme & Miktar */}
+                  <div className="form-tek-satir">
+                    <label className="alan-baslik">Malzeme &amp; Miktar:</label>
+                    <input
+                      type="text"
+                      placeholder="Örn: 26 Ton Demir, 14 Palet Tuğla..."
+                      value={formMalzeme}
+                      onChange={(e) => setFormMalzeme(e.target.value)}
+                      className="makine-input"
+                      required
+                      autoFocus
+                    />
+                  </div>
+
+                  {/* 3. Tedarikçi Firma */}
+                  <div className="form-tek-satir">
+                    <label className="alan-baslik">Tedarikçi Firma:</label>
+                    <input
+                      type="text"
+                      placeholder="Örn: Özçelik Demir, Işıklar..."
+                      value={formTedarikci}
+                      onChange={(e) => setFormTedarikci(e.target.value)}
+                      className="makine-input"
+                    />
+                  </div>
+                </>
+              )}
 
               {/* 4. Tarih */}
               <div className="form-tek-satir">
@@ -1206,18 +1446,18 @@ export default function SevkiyatPlanlama() {
                 </div>
               )}
 
-              {/* 6. Görseller */}
+              {/* 6. Görseller & Belgeler (Çoklu Yükleme) */}
               <div className="form-tek-satir">
-                <label className="alan-baslik">Görseller:</label>
+                <label className="alan-baslik">Görsel / Belge:</label>
                 <label className="tema-dosya-sec-kutu" style={{ opacity: modalFotoYukleniyor ? 0.6 : 1 }}>
                   <span>
                     {modalFotoYukleniyor
                       ? '⏳ Drive\'a Yükleniyor...'
-                      : `📸 ${formFotograflar.length > 0 ? `${formFotograflar.length} Görsel Yüklendi` : 'Görsel Seç / Ekle'}`}
+                      : `📎 ${formFotograflar.length > 0 ? `${formFotograflar.length} Dosya Eklendi (+ Daha Ekle)` : 'Çoklu Görsel / PDF Belge Seç'}`}
                   </span>
                   <input
                     type="file"
-                    accept="image/*,application/pdf"
+                    accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
                     multiple
                     disabled={modalFotoYukleniyor}
                     style={{ display: 'none' }}
@@ -1226,29 +1466,46 @@ export default function SevkiyatPlanlama() {
                 </label>
               </div>
 
-              {/* Seçili görsellerin küçük önizlemesi ve silme imkanı */}
+              {/* Seçili görsellerin/belgelerin küçük önizlemesi ve silme imkanı */}
               {formFotograflar.length > 0 && (
                 <div className="irsaliye-foto-grid" style={{ marginBottom: 10 }}>
-                  {formFotograflar.map((url, idx) => (
-                    <div key={idx} className="irsaliye-foto-kapsayici">
-                      <img src={getGoogleDriveInlineImageUrl(url)} alt={`Seçili ${idx + 1}`} />
-                      <button
-                        type="button"
-                        className="foto-sil-mini-btn"
-                        onClick={async () => {
-                          const silinecekUrl = formFotograflar[idx]
-                          setFormFotograflar(prev => prev.filter((_, i) => i !== idx))
-                          if (silinecekUrl) {
-                            const seciliS = santiyeler.find(s => s.id === formSantiyeId) || aktifSantiye
-                            await moveToSilinenler(silinecekUrl, `Sevkiyatlar/${seciliS?.ad || 'Genel'}`)
-                          }
-                        }}
-                        title="Görseli kaldır"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ))}
+                  {formFotograflar.map((url, idx) => {
+                    const belgeMi = isBelgeDosyasi(url, formDosyaMeta)
+                    const dosyaAd = formDosyaMeta?.[url]?.ad || `Belge ${idx + 1}`
+                    return (
+                      <div key={idx} className="irsaliye-foto-kapsayici">
+                        {belgeMi ? (
+                          <a
+                            href={getGoogleDriveViewUrl(url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ width: '100%', height: '100%', minHeight: 70, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: 6, background: '#EFF6FF', color: '#1D4ED8', textDecoration: 'none', fontSize: 10.5, fontWeight: 700, textAlign: 'center', boxSizing: 'border-box' }}
+                          >
+                            <span style={{ fontSize: 20 }}>📄</span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>{dosyaAd.slice(0, 14)}</span>
+                          </a>
+                        ) : (
+                          <img src={getGoogleDriveInlineImageUrl(url)} alt={dosyaAd} />
+                        )}
+                        <button
+                          type="button"
+                          className="foto-sil-mini-btn"
+                          onClick={async () => {
+                            const silinecekUrl = formFotograflar[idx]
+                            setFormFotograflar(prev => prev.filter((_, i) => i !== idx))
+                            if (silinecekUrl) {
+                              const seciliS = santiyeler.find(s => s.id === formSantiyeId) || aktifSantiye
+                              const klasorKok = formKayitTuru === 'beton' ? 'BetonDokumu' : 'Sevkiyatlar'
+                              await moveToSilinenler(silinecekUrl, `${klasorKok}/${seciliS?.ad || 'Genel'}`)
+                            }
+                          }}
+                          title="Görseli / belgeyi kaldır"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )
+                  })}
                 </div>
               )}
 
@@ -1337,16 +1594,16 @@ export default function SevkiyatPlanlama() {
               </div>
 
               <div className="form-tek-satir">
-                <label className="alan-baslik">Görsel / İrsaliye:</label>
+                <label className="alan-baslik">Görsel / Belge:</label>
                 <label className="tema-dosya-sec-kutu" style={{ opacity: modalFotoYukleniyor ? 0.6 : 1 }}>
                   <span>
                     {modalFotoYukleniyor
                       ? '⏳ Drive\'a Yükleniyor...'
-                      : `📸 ${kabulFotograflar.length > 0 ? `${kabulFotograflar.length} Görsel Yüklendi` : 'Görsel Seç / Ekle'}`}
+                      : `📎 ${kabulFotograflar.length > 0 ? `${kabulFotograflar.length} Dosya Eklendi (+ Daha Ekle)` : 'Çoklu İrsaliye / Görsel / PDF Seç'}`}
                   </span>
                   <input
                     type="file"
-                    accept="image/*,application/pdf"
+                    accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
                     multiple
                     disabled={modalFotoYukleniyor}
                     style={{ display: 'none' }}
@@ -1354,6 +1611,47 @@ export default function SevkiyatPlanlama() {
                   />
                 </label>
               </div>
+
+              {kabulFotograflar.length > 0 && (
+                <div className="irsaliye-foto-grid" style={{ marginBottom: 10 }}>
+                  {kabulFotograflar.map((url, idx) => {
+                    const belgeMi = isBelgeDosyasi(url, kabulDosyaMeta)
+                    const dosyaAd = kabulDosyaMeta?.[url]?.ad || `Belge ${idx + 1}`
+                    return (
+                      <div key={idx} className="irsaliye-foto-kapsayici">
+                        {belgeMi ? (
+                          <a
+                            href={getGoogleDriveViewUrl(url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ width: '100%', height: '100%', minHeight: 70, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: 6, background: '#EFF6FF', color: '#1D4ED8', textDecoration: 'none', fontSize: 10.5, fontWeight: 700, textAlign: 'center', boxSizing: 'border-box' }}
+                          >
+                            <span style={{ fontSize: 20 }}>📄</span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>{dosyaAd.slice(0, 14)}</span>
+                          </a>
+                        ) : (
+                          <img src={getGoogleDriveInlineImageUrl(url)} alt={dosyaAd} />
+                        )}
+                        <button
+                          type="button"
+                          className="foto-sil-mini-btn"
+                          onClick={async () => {
+                            const silinecekUrl = kabulFotograflar[idx]
+                            setKabulFotograflar(prev => prev.filter((_, i) => i !== idx))
+                            if (silinecekUrl) {
+                              const klasorKok = kabulHedefPlan?.kayitTuru === 'beton' ? 'BetonDokumu' : 'Sevkiyatlar'
+                              await moveToSilinenler(silinecekUrl, `${klasorKok}/${kabulHedefPlan?.santiyeAdi || 'Genel'}`)
+                            }
+                          }}
+                          title="Görseli / belgeyi kaldır"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
 
               <div className="form-tek-satir">
                 <label className="alan-baslik">Kabul Notu:</label>

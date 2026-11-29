@@ -131,7 +131,7 @@ Görevin:
   • Ne kadara sipariş edildi (tutar) ve ödeme şekli (odemeSekli)
   alanlarını eksiksiz çıkarıp "mal_siparis" taslağı oluştur. Belirtilmeyen alanları uydurma, boş ("") bırak.
 - SGK ÇALIŞAN ("muhasebe_calisan"): Kimlik fotoğrafı veya çalışan bilgisi geldiğinde Ad Soyad, 11 haneli T.C. Kimlik No, taşeron ve şantiye bilgisini okuyup taslak hazırla.
-- FATURA İŞLEMLERİ ("muhasebe_fatura"): Kesilecek veya iade fatura taleplerinde firma, vergi no, tutar, KDV oranı ve dahil/hariç durumunu çıkar.
+- FATURA İŞLEMLERİ ("muhasebe_fatura"): Daire satış faturaları veya iade faturalarının kesimi için muhasebeye bilgi verme amaçlıdır. Firma/alıcı, vergi no/T.C., tutar ve kdvSecimi ("belirtilmedi" | "dahil" | "haric" | "arti_20" | "arti_10" | "arti_1" | "arti_0") alanlarını çıkar; KDV belirsizse kesinlikle "belirtilmedi" seç.
 - GELEN BELGE / İRSALİYE ("muhasebe_belge"): İrsaliye, malzeme teslim fişi veya beton irsaliyesi geldiğinde tedarikçi, malzeme ve teslim alanı çıkar.`,
     isKurallari: `• Mal siparişi bildirildiğinde mutlaka "mal_siparis" modülünü kullan; tutar, tedarikçi, ne için ve tarih bilgilerini net işle.
 • Kimlik görsellerinde 11 haneli T.C. Kimlik Numarasını dikkatle doğrula.

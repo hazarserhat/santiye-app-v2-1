@@ -114,6 +114,7 @@ const ALAN_ETIKETLERI = {
   tip: 'Tip',
   firmaAd: 'Firma Adı',
   vergiNo: 'Vergi No',
+  kdvSecimi: 'KDV Seçimi (belirtilmedi/dahil/haric/arti_20/arti_10/arti_1/arti_0)',
   kdvOrani: 'KDV Oranı (%)',
   kdvDurum: 'KDV (haric/dahil)',
   belgeTuru: 'Belge Türü',
