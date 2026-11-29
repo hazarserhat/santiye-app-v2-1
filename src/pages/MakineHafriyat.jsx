@@ -1073,6 +1073,11 @@ export default function MakineHafriyat() {
                             {paraFormatla(kayitTutari)} ₺
                           </span>
                         )}
+                        {isYonetici && kayitTutari <= 0 && (
+                          <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 8, background: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A' }}>
+                            Fiyat belirtilmedi
+                          </span>
+                        )}
                         <span className="saha-saat-rozet">
                           <strong>{item.calismaSaati}</strong> Saat
                         </span>
@@ -1099,12 +1104,16 @@ export default function MakineHafriyat() {
                       </div>
 
                       <div className="saha-kart-orta-sag">
-                        {isYonetici && (item.ilkSaatFiyati > 0 || item.sonrakiSaatFiyati > 0) && (
+                        {isYonetici && (item.ilkSaatFiyati > 0 || item.sonrakiSaatFiyati > 0) ? (
                           <span className="saha-birim-bilgi">
                             1.sa: {paraFormatla(item.ilkSaatFiyati || item.sonrakiSaatFiyati)} ₺
                             {item.sonrakiSaatFiyati > 0 ? ` • +sa: ${paraFormatla(item.sonrakiSaatFiyati)} ₺` : ''}
                           </span>
-                        )}
+                        ) : isYonetici && kayitTutari > 0 && (item.fiyatDurumu === 'nihai_toplam' || (!item.ilkSaatFiyati && !item.sonrakiSaatFiyati)) ? (
+                          <span className="saha-birim-bilgi" style={{ background: '#EEF2FF', color: '#4338CA', borderColor: '#C7D2FE' }}>
+                            🏷️ Nihai Fiyat
+                          </span>
+                        ) : null}
                         <span className="saha-tarih-etiket">{tarihFormatlaTR(item.tarih)}</span>
                       </div>
                     </div>

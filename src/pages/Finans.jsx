@@ -46,6 +46,7 @@ import {
 
 const bugun = () => new Date().toISOString().slice(0, 10)
 const DANISMANLIK_STORAGE_KEY = 'danismanlik_verileri_v1'
+const YARISI_BIZDEN_CARI_AD = 'Emlak Katılım - Yarısı Bizden'
 
 const VARSAYILAN_DANISMANLIK = {
   aktifProjeId: 'yasin-cicen',
@@ -733,13 +734,15 @@ export default function Finans() {
       if (eslesen) hedefAsama = eslesen.anahtar
     }
 
-    const finalGelirCariId = await cariBulVeyaOlustur(glOdemeYapan, glCariId)
+    const finalOdemeYapan = glDevletDestegi ? YARISI_BIZDEN_CARI_AD : glOdemeYapan
+    const finalMalikId = glDevletDestegi ? null : (glMalikId || null)
+    const finalGelirCariId = await cariBulVeyaOlustur(finalOdemeYapan, glDevletDestegi ? null : glCariId)
 
     const gelirPayload = {
       santiye_id: secilenSantiyeId,
-      malik_id: glMalikId || null,
+      malik_id: finalMalikId,
       cari_id: finalGelirCariId || null,
-      odeme_yapan_adi: glOdemeYapan,
+      odeme_yapan_adi: finalOdemeYapan,
       tutar: temizleTutar(glTutar),
       tarih: glTarih,
       tahsilat_noktasi: glGecmisDonem ? 'Geçmiş Dönem (Devir)' : glTahsilatNoktasi,
@@ -2212,35 +2215,44 @@ export default function Finans() {
                         </select>
                       </div>
 
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                          <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569' }}>Malik (İsteğe Bağlı)</label>
-                          <button type="button" onClick={() => setYeniMalikAcik((p) => !p)} style={{ border: 'none', background: 'none', color: '#059669', fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: 0 }}>
-                            {yeniMalikAcik ? 'Kapat' : '+ Yeni Malik'}
-                          </button>
-                        </div>
-                        <select
-                          value={glMalikId}
-                          onChange={(e) => {
-                            setGlMalikId(e.target.value)
-                            const m = malikler.find((x) => x.id === e.target.value)
-                            if (m) setGlOdemeYapan(m.ad_soyad)
-                          }}
-                          style={INPUT_STIL}
-                        >
-                          <option value="">Malik seçin...</option>
-                          {aktifSantiyeMalikleri.map((m) => <option key={m.id} value={m.id}>{m.ad_soyad}</option>)}
-                        </select>
-                      </div>
+                      {!glDevletDestegi ? (
+                        <>
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                              <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569' }}>Malik (İsteğe Bağlı)</label>
+                              <button type="button" onClick={() => setYeniMalikAcik((p) => !p)} style={{ border: 'none', background: 'none', color: '#059669', fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: 0 }}>
+                                {yeniMalikAcik ? 'Kapat' : '+ Yeni Malik'}
+                              </button>
+                            </div>
+                            <select
+                              value={glMalikId}
+                              onChange={(e) => {
+                                setGlMalikId(e.target.value)
+                                const m = malikler.find((x) => x.id === e.target.value)
+                                if (m) setGlOdemeYapan(m.ad_soyad)
+                              }}
+                              style={INPUT_STIL}
+                            >
+                              <option value="">Malik seçin...</option>
+                              {aktifSantiyeMalikleri.map((m) => <option key={m.id} value={m.id}>{m.ad_soyad}</option>)}
+                            </select>
+                          </div>
 
-                      <div>
-                        <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ödeme Yapan / Cari *</label>
-                        <CariAramaSecici
-                          deger={glOdemeYapan}
-                          onDegisti={(isim, cariId) => { setGlOdemeYapan(isim); setGlCariId(cariId || null) }}
-                          placeholder="Ödeme yapan kişi/kurum ara..."
-                        />
-                      </div>
+                          <div>
+                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ödeme Yapan / Cari *</label>
+                            <CariAramaSecici
+                              deger={glOdemeYapan}
+                              onDegisti={(isim, cariId) => { setGlOdemeYapan(isim); setGlCariId(cariId || null) }}
+                              placeholder="Ödeme yapan kişi/kurum ara..."
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <div style={{ gridColumn: 'span 2', background: '#E0F2FE', border: '1px solid #7DD3FC', borderRadius: 10, padding: '8px 12px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: '#0369A1' }}>🏛️ Ödeme Yapan Cari (Otomatik — Malik Seçilmez)</span>
+                          <strong style={{ fontSize: 13.5, color: '#0C4A6E' }}>{YARISI_BIZDEN_CARI_AD}</strong>
+                        </div>
+                      )}
 
                       <div>
                         <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Tutar (₺) *</label>
@@ -2281,7 +2293,24 @@ export default function Finans() {
                           Vergi / Harç
                         </label>
                         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600, color: '#0369A1', cursor: 'pointer' }}>
-                          <input type="checkbox" checked={glDevletDestegi} onChange={(e) => setGlDevletDestegi(e.target.checked)} />
+                          <input
+                            type="checkbox"
+                            checked={glDevletDestegi}
+                            onChange={(e) => {
+                              const val = e.target.checked
+                              setGlDevletDestegi(val)
+                              if (val) {
+                                setGlTahsilatNoktasi('Ruha Emlak Bank')
+                                setGlMalikId('')
+                                setYeniMalikAcik(false)
+                                setGlCariId(null)
+                                setGlOdemeYapan(YARISI_BIZDEN_CARI_AD)
+                              } else if (glOdemeYapan === YARISI_BIZDEN_CARI_AD) {
+                                setGlOdemeYapan('')
+                                setGlCariId(null)
+                              }
+                            }}
+                          />
                           Yarısı Bizden
                         </label>
                         {yonetici && (

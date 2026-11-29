@@ -17,6 +17,7 @@ export const KEY_MUHASEBE_CALISANLAR = 'muhasebe_calisanlar_v1'
 export const KEY_MUHASEBE_FATURALAR = 'muhasebe_fatura_islemleri_v1'
 export const KEY_MUHASEBE_BELGELER = 'muhasebe_gelen_belgeler_v1'
 export const KEY_MUHASEBE_BELGE_KONTROL = 'muhasebe_belge_kontrol_v1'
+export const KEY_MUHASEBE_SIPARISLER = 'muhasebe_mal_siparisleri_v1'
 
 const bugun = () => new Date().toISOString().slice(0, 10)
 
@@ -36,7 +37,7 @@ export default function Muhasebe() {
 
   const baslangicSekme = searchParams.get('sekme')
   const [aktifSekme, setAktifSekme] = useState(
-    ['calisanlar', 'fatura', 'irsaliye'].includes(baslangicSekme) ? baslangicSekme : 'calisanlar'
+    ['calisanlar', 'fatura', 'irsaliye', 'siparis'].includes(baslangicSekme) ? baslangicSekme : 'calisanlar'
   )
 
   const [taseronlar, setTaseronlar] = useState([])
@@ -112,9 +113,31 @@ export default function Muhasebe() {
     belgeler: [],
   })
 
+  // =========================================================
+  // 4. MAL SİPARİŞLERİ (MUHASEBE BİLGİLENDİRME) STATE
+  // =========================================================
+  const [siparisler, setSiparisler] = useState([])
+  const [siparisFormAcik, setSiparisFormAcik] = useState(false)
+  const [duzenlenenSiparisId, setDuzenlenenSiparisId] = useState(null)
+  const [siparisFiltreDurum, setSiparisFiltreDurum] = useState('hepsi') // 'hepsi' | 'bekliyor' | 'teslim_alindi' | 'muhasebelesti'
+  const [siparisFiltreSantiye, setSiparisFiltreSantiye] = useState('hepsi')
+  const [siparisArama, setSiparisArama] = useState('')
+  const [sForm, setSForm] = useState({
+    malzeme: '',
+    tedarikci: '',
+    santiyeId: '',
+    neIcin: '',
+    siparisTarihi: bugun(),
+    teslimTarihi: '',
+    tutar: '',
+    odemeSekli: '',
+    notMetni: '',
+    belgeler: [],
+  })
+
   useEffect(() => {
     const sekmeParam = searchParams.get('sekme')
-    if (['calisanlar', 'fatura', 'irsaliye'].includes(sekmeParam)) {
+    if (['calisanlar', 'fatura', 'irsaliye', 'siparis'].includes(sekmeParam)) {
       setAktifSekme(sekmeParam)
     }
   }, [searchParams])
@@ -129,6 +152,7 @@ export default function Muhasebe() {
       setCForm((p) => (p.santiyeId ? p : { ...p, santiyeId: aktifSantiye.id }))
       setFForm((p) => (p.santiyeId ? p : { ...p, santiyeId: aktifSantiye.id }))
       setBForm((p) => (p.santiyeId ? p : { ...p, santiyeId: aktifSantiye.id }))
+      setSForm((p) => (p.santiyeId ? p : { ...p, santiyeId: aktifSantiye.id }))
     }
   }, [aktifSantiye])
 
@@ -141,11 +165,12 @@ export default function Muhasebe() {
   const tumVerileriYukle = async () => {
     setYukleniyor(true)
     try {
-      const [cList, fList, bList, sList, tRes, kRes] = await Promise.all([
+      const [cList, fList, bList, sList, sipList, tRes, kRes] = await Promise.all([
         operasyonVerisiYukle(KEY_MUHASEBE_CALISANLAR, []),
         operasyonVerisiYukle(KEY_MUHASEBE_FATURALAR, []),
         operasyonVerisiYukle(KEY_MUHASEBE_BELGELER, []),
         operasyonVerisiYukle(LOCAL_STORAGE_SEVKIYAT_PLAN, []),
+        operasyonVerisiYukle(KEY_MUHASEBE_SIPARISLER, []),
         supabase.from('taseronlar').select('id, ad, firma').order('ad'),
         supabase.from('sistem_ayarlari').select('deger').eq('anahtar', KEY_MUHASEBE_BELGE_KONTROL).maybeSingle(),
       ])
@@ -154,6 +179,7 @@ export default function Muhasebe() {
       setFaturalar(Array.isArray(fList) ? fList : [])
       setManuelBelgeler(Array.isArray(bList) ? bList : [])
       setSevkiyatPlanlari(Array.isArray(sList) ? sList : [])
+      setSiparisler(Array.isArray(sipList) ? sipList : [])
       setTaseronlar(tRes.data || [])
 
       if (kRes.data?.deger) {
@@ -561,8 +587,119 @@ export default function Muhasebe() {
     })
   }, [birlesikGelenBelgeler, belgeFiltreSantiye, belgeFiltreDurum, belgeArama, kontrolHaritasi])
 
+  // =========================================================
+  // 4. MAL SİPARİŞLERİ (MUHASEBE BİLGİLENDİRME) İŞLEMLERİ
+  // =========================================================
+  const siparisFormSifirla = () => {
+    setDuzenlenenSiparisId(null)
+    setSForm({
+      malzeme: '',
+      tedarikci: '',
+      santiyeId: aktifSantiye?.id || '',
+      neIcin: '',
+      siparisTarihi: bugun(),
+      teslimTarihi: '',
+      tutar: '',
+      odemeSekli: '',
+      notMetni: '',
+      belgeler: [],
+    })
+  }
+
+  const siparisKaydet = async (e) => {
+    e.preventDefault()
+    if (!sForm.malzeme.trim() || !sForm.tedarikci.trim()) {
+      alert('Sipariş edilen malzeme ve tedarikçi adı zorunludur.')
+      return
+    }
+    const mevcutKayit = duzenlenenSiparisId ? siparisler.find((x) => x.id === duzenlenenSiparisId) : null
+    const kayit = {
+      id: duzenlenenSiparisId || `sip-${Date.now()}`,
+      malzeme: sForm.malzeme.trim(),
+      tedarikci: sForm.tedarikci.trim(),
+      santiyeId: sForm.santiyeId || '',
+      santiyeAd: sForm.santiyeId ? santiyeAdiBul(sForm.santiyeId) : 'Genel',
+      neIcin: sForm.neIcin.trim(),
+      siparisTarihi: sForm.siparisTarihi || bugun(),
+      teslimTarihi: sForm.teslimTarihi || '',
+      tutar: parseFloat(String(sForm.tutar || '0').replace(/\./g, '').replace(',', '.')) || 0,
+      odemeSekli: sForm.odemeSekli.trim(),
+      notMetni: sForm.notMetni.trim(),
+      belgeler: sForm.belgeler || [],
+      durum: mevcutKayit?.durum || 'bekliyor',
+      ekleyen: mevcutKayit?.ekleyen || profile?.ad_soyad || 'Yönetici',
+      olusturmaTarihi: mevcutKayit?.olusturmaTarihi || new Date().toISOString(),
+    }
+    const guncel = duzenlenenSiparisId
+      ? siparisler.map((x) => (x.id === duzenlenenSiparisId ? kayit : x))
+      : [kayit, ...siparisler]
+    setSiparisler(guncel)
+    await operasyonVerisiKaydet(KEY_MUHASEBE_SIPARISLER, guncel)
+    siparisFormSifirla()
+    setSiparisFormAcik(false)
+  }
+
+  const siparisDurumDegistir = async (id, yeniDurum) => {
+    const guncel = siparisler.map((s) =>
+      s.id === id
+        ? { ...s, durum: yeniDurum, guncellemeTarihi: new Date().toISOString(), guncelleyen: profile?.ad_soyad || 'Muhasebe' }
+        : s
+    )
+    setSiparisler(guncel)
+    await operasyonVerisiKaydet(KEY_MUHASEBE_SIPARISLER, guncel)
+  }
+
+  const siparisSil = async (kayit) => {
+    if (!window.confirm(`"${kayit.malzeme}" sipariş kaydını silmek istiyor musunuz?`)) return
+    for (const b of kayit.belgeler || []) {
+      if (b?.url) {
+        try {
+          await moveToSilinenler(b.url, `Muhasebe/MalSiparisleri/${kayit.santiyeAd || 'Genel'}`)
+        } catch (err) {
+          console.warn(err)
+        }
+      }
+    }
+    const guncel = siparisler.filter((x) => x.id !== kayit.id)
+    setSiparisler(guncel)
+    await operasyonVerisiKaydet(KEY_MUHASEBE_SIPARISLER, guncel)
+  }
+
+  const siparisPaylas = (s) => {
+    const durumYazi = s.durum === 'muhasebelesti' ? 'Muhasebeleşti' : s.durum === 'teslim_alindi' ? 'Teslim Alındı' : 'Sipariş Verildi'
+    const satirlar = [
+      '📦 *MAL SİPARİŞ BİLDİRİMİ (MUHASEBE)*',
+      `• Sipariş: ${s.malzeme}`,
+      `• Tedarikçi: ${s.tedarikci}`,
+      `• Şantiye: ${s.santiyeAd || 'Genel'}`,
+      s.neIcin ? `• Ne İçin: ${s.neIcin}` : null,
+      `• Sipariş Tarihi: ${tarihTR(s.siparisTarihi)}`,
+      s.teslimTarihi ? `• Teslim Tarihi: ${tarihTR(s.teslimTarihi)}` : null,
+      Number(s.tutar) > 0 ? `• Tutar: ${paraFormatla(s.tutar)} ₺` : '• Tutar: Belirtilmedi',
+      s.odemeSekli ? `• Ödeme Şekli: ${s.odemeSekli}` : null,
+      `• Durum: ${durumYazi}`,
+      s.notMetni ? `• Not: ${s.notMetni}` : null,
+      ...(s.belgeler || []).map((b, i) => `• Belge ${i + 1}: ${b.url}`),
+    ].filter(Boolean)
+    window.open('https://wa.me/?text=' + encodeURIComponent(satirlar.join('\n')), '_blank')
+  }
+
+  const filtreliSiparisler = useMemo(() => {
+    return siparisler.filter((s) => {
+      if (siparisFiltreDurum !== 'hepsi' && s.durum !== siparisFiltreDurum) return false
+      if (siparisFiltreSantiye !== 'hepsi' && s.santiyeId !== siparisFiltreSantiye) return false
+      if (siparisArama.trim()) {
+        const q = siparisArama.toLocaleLowerCase('tr-TR')
+        const metin = `${s.malzeme} ${s.tedarikci} ${s.santiyeAd} ${s.neIcin} ${s.odemeSekli} ${s.notMetni}`.toLocaleLowerCase('tr-TR')
+        if (!metin.includes(q)) return false
+      }
+      return true
+    })
+  }, [siparisler, siparisFiltreDurum, siparisFiltreSantiye, siparisArama])
+
   const bekleyenCalisanSayisi = calisanlar.filter((c) => c.durum !== 'tamamlandi').length
   const bekleyenFaturaToplam = kesilecekSayisi + iadeSayisi
+  const bekleyenSiparisSayisi = siparisler.filter((s) => s.durum !== 'muhasebelesti').length
 
   return (
     <div className="sayfa" style={{ maxWidth: 1120, margin: '0 auto', paddingBottom: 96 }}>
@@ -573,15 +710,15 @@ export default function Muhasebe() {
             🧾 Muhasebe Merkezi
           </h2>
           <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#64748B' }}>
-            SGK çalışan bildirimleri, kesilecek/iade fatura talimatları ve sahadan gelen irsaliye/fatura takibi
+            SGK çalışan bildirimleri, kesilecek/iade fatura talimatları, gelen irsaliyeler ve verilen mal siparişleri
           </p>
         </div>
       </div>
 
-      {/* ANA 3 SEKME */}
+      {/* ANA 4 SEKME */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
         gap: 8,
         marginBottom: 16,
       }}>
@@ -665,6 +802,34 @@ export default function Muhasebe() {
           <span style={{ fontSize: 11, background: '#FEF3C7', color: '#92400E', borderRadius: 999, padding: '1px 7px' }}>
             {birlesikGelenBelgeler.length}
           </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => sekmeDegistir('siparis')}
+          style={{
+            padding: '11px 10px',
+            borderRadius: 12,
+            border: aktifSekme === 'siparis' ? '1.5px solid #7C3AED' : '1px solid #E2E8F0',
+            background: aktifSekme === 'siparis' ? '#F5F3FF' : '#FFFFFF',
+            color: aktifSekme === 'siparis' ? '#6D28D9' : '#475569',
+            fontWeight: 800,
+            fontSize: 13,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            boxShadow: aktifSekme === 'siparis' ? '0 2px 8px rgba(124,58,237,0.12)' : 'none',
+          }}
+        >
+          <span>📦</span>
+          <span>Mal Siparişleri</span>
+          {bekleyenSiparisSayisi > 0 && (
+            <span style={{ fontSize: 11, background: '#7C3AED', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
+              {bekleyenSiparisSayisi}
+            </span>
+          )}
         </button>
       </div>
 
@@ -1554,6 +1719,299 @@ export default function Muhasebe() {
                             🗑️
                           </button>
                         )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ========================================================= */}
+          {/* SEKME 4: MAL SİPARİŞLERİ (MUHASEBE BİLGİLENDİRME)         */}
+          {/* ========================================================= */}
+          {aktifSekme === 'siparis' && (
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {[
+                    { id: 'hepsi', ad: `Tümü (${siparisler.length})` },
+                    { id: 'bekliyor', ad: `⏳ Sipariş Verildi (${siparisler.filter((x) => x.durum === 'bekliyor').length})` },
+                    { id: 'teslim_alindi', ad: `🚚 Teslim Alındı (${siparisler.filter((x) => x.durum === 'teslim_alindi').length})` },
+                    { id: 'muhasebelesti', ad: `✅ Muhasebeleşti (${siparisler.filter((x) => x.durum === 'muhasebelesti').length})` },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setSiparisFiltreDurum(f.id)}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 999,
+                        border: siparisFiltreDurum === f.id ? '1.5px solid #7C3AED' : '1px solid #CBD5E1',
+                        background: siparisFiltreDurum === f.id ? '#7C3AED' : '#FFFFFF',
+                        color: siparisFiltreDurum === f.id ? '#FFFFFF' : '#334155',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {f.ad}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (siparisFormAcik) {
+                      setSiparisFormAcik(false)
+                      siparisFormSifirla()
+                    } else {
+                      siparisFormSifirla()
+                      setSiparisFormAcik(true)
+                    }
+                  }}
+                  style={{
+                    padding: '9px 15px',
+                    borderRadius: 10,
+                    border: 'none',
+                    background: '#7C3AED',
+                    color: '#FFFFFF',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {siparisFormAcik ? '✕ Formu Kapat' : '+ Mal Siparişi Ekle'}
+                </button>
+              </div>
+
+              {siparisFormAcik && (
+                <form
+                  onSubmit={siparisKaydet}
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1.5px solid #DDD6FE',
+                    borderRadius: 14,
+                    padding: 16,
+                    marginBottom: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    boxShadow: '0 4px 14px rgba(124,58,237,0.08)',
+                  }}
+                >
+                  <div style={{ fontWeight: 800, color: '#6D28D9', fontSize: 14 }}>
+                    {duzenlenenSiparisId ? '✏️ Mal Siparişini Düzenle' : '📦 Yeni Mal Siparişi (Muhasebe Bilgilendirme)'}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ne Sipariş Edildi? *</label>
+                      <input type="text" placeholder="Örn: 20 ton demir, 300 m² seramik..." value={sForm.malzeme} onChange={(e) => setSForm((p) => ({ ...p, malzeme: e.target.value }))} required />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Kimden Sipariş Edildi? *</label>
+                      <input type="text" list="muh-taseron-list" placeholder="Tedarikçi / firma adı..." value={sForm.tedarikci} onChange={(e) => setSForm((p) => ({ ...p, tedarikci: e.target.value }))} required />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Şantiye</label>
+                      <select value={sForm.santiyeId} onChange={(e) => setSForm((p) => ({ ...p, santiyeId: e.target.value }))}>
+                        <option value="">Genel / Merkez</option>
+                        {santiyeler.map((s) => <option key={s.id} value={s.id}>{s.ad}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ne İçin / İmalat Kalemi</label>
+                      <input type="text" placeholder="Örn: 2. kat banyo, temel demiri..." value={sForm.neIcin} onChange={(e) => setSForm((p) => ({ ...p, neIcin: e.target.value }))} />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Sipariş Tarihi</label>
+                      <input type="date" value={sForm.siparisTarihi} onChange={(e) => setSForm((p) => ({ ...p, siparisTarihi: e.target.value }))} />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Teslim / Termin Tarihi</label>
+                      <input type="date" value={sForm.teslimTarihi} onChange={(e) => setSForm((p) => ({ ...p, teslimTarihi: e.target.value }))} />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Tutar (₺)</label>
+                      <input type="text" inputMode="decimal" placeholder="Örn: 125000" value={sForm.tutar} onChange={(e) => setSForm((p) => ({ ...p, tutar: e.target.value }))} />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ödeme Şekli / Vade</label>
+                      <input type="text" placeholder="Örn: 60 gün çek, peşin, havale..." value={sForm.odemeSekli} onChange={(e) => setSForm((p) => ({ ...p, odemeSekli: e.target.value }))} />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Notlar / Detay</label>
+                    <input type="text" placeholder="KDV durumu, nakliye, irsaliye/fatura notu..." value={sForm.notMetni} onChange={(e) => setSForm((p) => ({ ...p, notMetni: e.target.value }))} />
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <label style={{ padding: '8px 13px', borderRadius: 9, border: '1px dashed #7C3AED', background: '#F5F3FF', color: '#6D28D9', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}>
+                      {belgeYukleniyor ? '⏳ Drive\'a Yükleniyor...' : '📎 Sipariş Formu / Proforma Ekle (Drive)'}
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        multiple
+                        hidden
+                        disabled={belgeYukleniyor}
+                        onChange={async (e) => {
+                          const yuklenen = await driveYukleCoklu(
+                            e.target.files,
+                            `Muhasebe/MalSiparisleri/${sForm.santiyeId ? santiyeAdiBul(sForm.santiyeId) : 'Genel'}`,
+                            sForm.tedarikci.trim() || 'Siparis'
+                          )
+                          if (yuklenen.length > 0) {
+                            setSForm((p) => ({ ...p, belgeler: [...(p.belgeler || []), ...yuklenen] }))
+                          }
+                          e.target.value = ''
+                        }}
+                      />
+                    </label>
+                    {(sForm.belgeler || []).length > 0 && (
+                      <span style={{ fontSize: 12, color: '#047857', fontWeight: 700 }}>
+                        ✅ {sForm.belgeler.length} belge eklendi
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button type="button" onClick={() => { setSiparisFormAcik(false); siparisFormSifirla() }} style={{ padding: '8px 14px', borderRadius: 9, border: '1px solid #CBD5E1', background: '#F8FAFC', fontWeight: 700, cursor: 'pointer' }}>
+                      Vazgeç
+                    </button>
+                    <button type="submit" disabled={belgeYukleniyor} style={{ padding: '8px 18px', borderRadius: 9, border: 'none', background: '#7C3AED', color: '#FFFFFF', fontWeight: 800, cursor: 'pointer' }}>
+                      Kaydet
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                <input
+                  type="text"
+                  placeholder="Malzeme, tedarikçi, ne için veya ödeme şekli ara..."
+                  value={siparisArama}
+                  onChange={(e) => setSiparisArama(e.target.value)}
+                  style={{ flex: 2, minWidth: 200 }}
+                />
+                <select value={siparisFiltreSantiye} onChange={(e) => setSiparisFiltreSantiye(e.target.value)} style={{ flex: 1, minWidth: 160 }}>
+                  <option value="hepsi">🏗️ Tüm Şantiyeler</option>
+                  {santiyeler.map((s) => <option key={s.id} value={s.id}>{s.ad}</option>)}
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {filtreliSiparisler.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: 36, background: '#FFFFFF', borderRadius: 14, border: '1px dashed #CBD5E1', color: '#64748B', fontSize: 13 }}>
+                    Henüz mal siparişi bildirimi bulunmuyor. Asistan&apos;a yazarak veya yukarıdaki butondan sipariş ekleyebilirsiniz.
+                  </div>
+                ) : filtreliSiparisler.map((s) => {
+                  const borderRenk = s.durum === 'muhasebelesti' ? '#059669' : s.durum === 'teslim_alindi' ? '#0284C7' : '#7C3AED'
+                  return (
+                    <div key={s.id} style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderLeft: `4px solid ${borderRenk}`, borderRadius: 14, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 11.5, fontWeight: 800, padding: '2px 8px', borderRadius: 7, background: '#E6F9F0', color: '#0F6E56' }}>
+                            🏗️ {s.santiyeAd || 'Genel'}
+                          </span>
+                          <span style={{ fontSize: 11.5, color: '#64748B', fontWeight: 600 }}>
+                            📅 Sipariş: {tarihTR(s.siparisTarihi)}
+                          </span>
+                          {s.teslimTarihi && (
+                            <span style={{ fontSize: 11.5, color: '#0369A1', fontWeight: 700, background: '#F0F9FF', padding: '2px 7px', borderRadius: 7 }}>
+                              🚚 Teslim: {tarihTR(s.teslimTarihi)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {Number(s.tutar) > 0 && (
+                            <span style={{ fontSize: 14, fontWeight: 900, color: '#6D28D9', background: '#F5F3FF', border: '1px solid #DDD6FE', padding: '3px 10px', borderRadius: 9 }}>
+                              {paraFormatla(s.tutar)} ₺
+                            </span>
+                          )}
+                          <select
+                            value={s.durum || 'bekliyor'}
+                            onChange={(e) => siparisDurumDegistir(s.id, e.target.value)}
+                            style={{ padding: '4px 8px', borderRadius: 8, fontSize: 11.5, fontWeight: 700, border: `1.5px solid ${borderRenk}`, color: borderRenk, background: '#FFFFFF' }}
+                          >
+                            <option value="bekliyor">⏳ Sipariş Verildi</option>
+                            <option value="teslim_alindi">🚚 Teslim Alındı</option>
+                            <option value="muhasebelesti">✅ Muhasebeleşti</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 10, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div style={{ fontSize: 14.5, fontWeight: 800, color: '#0F172A' }}>
+                          📦 {s.malzeme}
+                        </div>
+                        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: '#334155' }}>
+                          <span>🏢 Kimden: <strong>{s.tedarikci}</strong></span>
+                          {s.neIcin && <span>🎯 Ne İçin: <strong>{s.neIcin}</strong></span>}
+                          {s.odemeSekli && <span>💳 Ödeme: <strong>{s.odemeSekli}</strong></span>}
+                        </div>
+                      </div>
+
+                      {s.notMetni && (
+                        <div style={{ fontSize: 12.5, color: '#475569' }}>📝 {s.notMetni}</div>
+                      )}
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, paddingTop: 6, borderTop: '1px solid #F1F5F9' }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {(s.belgeler || []).length > 0 ? (
+                            s.belgeler.map((doc, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => setOnizlemeUrl(doc.url)}
+                                style={{ padding: '4px 10px', borderRadius: 8, border: '1px solid #BAE6FD', background: '#E0F2FE', color: '#0369A1', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                📎 {doc.ad || `Belge ${idx + 1}`}
+                              </button>
+                            ))
+                          ) : (
+                            <span style={{ fontSize: 11.5, color: '#94A3B8' }}>Ekli belge yok</span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button type="button" onClick={() => siparisPaylas(s)} style={{ padding: '4px 10px', borderRadius: 8, border: '1px solid #BBF7D0', background: '#ECFDF5', color: '#047857', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>
+                            📤 WhatsApp
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDuzenlenenSiparisId(s.id)
+                              setSForm({
+                                malzeme: s.malzeme || '',
+                                tedarikci: s.tedarikci || '',
+                                santiyeId: s.santiyeId || '',
+                                neIcin: s.neIcin || '',
+                                siparisTarihi: s.siparisTarihi || bugun(),
+                                teslimTarihi: s.teslimTarihi || '',
+                                tutar: s.tutar ? String(s.tutar) : '',
+                                odemeSekli: s.odemeSekli || '',
+                                notMetni: s.notMetni || '',
+                                belgeler: s.belgeler || [],
+                              })
+                              setSiparisFormAcik(true)
+                              window.scrollTo({ top: 0, behavior: 'smooth' })
+                            }}
+                            style={{ padding: '4px 9px', borderRadius: 8, border: '1px solid #E2E8F0', background: '#F8FAFC', color: '#334155', fontSize: 12, cursor: 'pointer' }}
+                            title="Düzenle"
+                          >
+                            ✏️
+                          </button>
+                          <button type="button" onClick={() => siparisSil(s)} style={{ padding: '4px 9px', borderRadius: 8, border: '1px solid #FECDD3', background: '#FFF1F2', color: '#E11D48', fontSize: 12, cursor: 'pointer' }} title="Sil">
+                            🗑️
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )

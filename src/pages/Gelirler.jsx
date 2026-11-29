@@ -20,6 +20,7 @@ import Cekler from './Cekler'
 import { SayfaBaslik, BosDurum } from '../components/OrtakBilesenler'
 
 const bugun = () => new Date().toISOString().slice(0, 10)
+const YARISI_BIZDEN_CARI_AD = 'Emlak Katılım - Yarısı Bizden'
 
 const ASAMALAR_YARISI_BIZDEN = [
   { anahtar: 'asama1_odendi', yuzde: 0.30, etiket: '1. Aşama (%30)', aciklama: 'Kat İrtifakı Kurulunca' },
@@ -212,9 +213,39 @@ export default function Gelirler() {
     setYukleniyor(false)
   }
 
+  const cariBulVeyaOlustur = async (isim, mevcutCariId = null) => {
+    if (mevcutCariId) return mevcutCariId
+    const temiz = String(isim || '').trim()
+    if (!temiz) return null
+    try {
+      const { data: mevcutCariler } = await supabase.from('taseronlar').select('id, ad, firma')
+      const aranan = temiz.toLocaleLowerCase('tr-TR')
+      const eslesen = (mevcutCariler || []).find(
+        (c) => (c.ad || '').trim().toLocaleLowerCase('tr-TR') === aranan || (c.firma || '').trim().toLocaleLowerCase('tr-TR') === aranan
+      )
+      if (eslesen?.id) return eslesen.id
+      const { data: yeniC } = await supabase
+        .from('taseronlar')
+        .insert({
+          ad: temiz,
+          firma: temiz,
+          kategori: temiz === YARISI_BIZDEN_CARI_AD ? 'Resmi Kurumlar' : 'Taşeronlar',
+          sef_gorunur: true,
+        })
+        .select('id')
+        .single()
+      return yeniC?.id || null
+    } catch {
+      return null
+    }
+  }
+
   const gelirEkle = async () => {
     if (!santiyeId || !tutar) { alert('Şantiye ve tutar zorunludur.'); return }
     setYukleniyor(true)
+
+    const finalOdemeYapan = isDevletDestegi ? YARISI_BIZDEN_CARI_AD : odemeYapanAdi
+    const finalMalikId = isDevletDestegi ? null : (malikId || null)
 
     let belgeUrl = null
     if (belge) {
@@ -222,8 +253,8 @@ export default function Gelirler() {
       const santiyeAdi = seciliSantiye ? seciliSantiye.ad : 'Genel'
       const folderName = `Gelirler/${santiyeAdi}/${tahsilatNoktasi || 'Diger'}`
       
-      const seciliMalik = malikler.find((x) => x.id === malikId)
-      const odenenAdi = odemeYapanAdi || seciliMalik?.ad_soyad || profile?.ad_soyad || 'ISIMSIZ'
+      const seciliMalik = finalMalikId ? malikler.find((x) => x.id === finalMalikId) : null
+      const odenenAdi = finalOdemeYapan || seciliMalik?.ad_soyad || profile?.ad_soyad || 'ISIMSIZ'
       const kisaNot = notMetni ? notMetni.substring(0, 20) : 'Tahsilat'
       const adSoyad = `${kisaNot}-${odenenAdi}`
 
@@ -257,11 +288,13 @@ export default function Gelirler() {
       if (eslesen) hedefAsama = eslesen.anahtar
     }
 
+    const finalCariId = await cariBulVeyaOlustur(finalOdemeYapan, isDevletDestegi ? null : secilenCariId)
+
     const gelirPayload = {
       santiye_id: santiyeId,
-      malik_id: malikId || null,
-      cari_id: secilenCariId || null,
-      odeme_yapan_adi: odemeYapanAdi,
+      malik_id: finalMalikId,
+      cari_id: finalCariId || null,
+      odeme_yapan_adi: finalOdemeYapan,
       tutar: temizleTutar(tutar),
       tarih,
       tahsilat_noktasi: gecmisDonemMi ? 'Geçmiş Dönem (Devir)' : tahsilatNoktasi,
@@ -402,13 +435,19 @@ export default function Gelirler() {
       }
     }
 
+    const finalDuzOdemeYapan = duzIsDevletDestegi ? YARISI_BIZDEN_CARI_AD : duzOdemeYapan
+    const finalDuzCariId = duzIsDevletDestegi
+      ? await cariBulVeyaOlustur(YARISI_BIZDEN_CARI_AD, null)
+      : undefined
+
     const duzPayload = {
       tutar: temizleTutar(duzTutar),
       tarih: duzTarih,
       not_metni: duzIsVergiHarc && duzHarcTuru === 'otopark' && !duzNot.includes('[Otopark Harcı]')
         ? (duzNot ? `${duzNot} [Otopark Harcı]` : '[Otopark Harcı]')
         : duzNot,
-      odeme_yapan_adi: duzOdemeYapan,
+      odeme_yapan_adi: finalDuzOdemeYapan,
+      ...(duzIsDevletDestegi ? { malik_id: null, cari_id: finalDuzCariId || null } : {}),
       tahsilat_noktasi: duzGecmisDonemMi ? 'Geçmiş Dönem (Devir)' : duzTahsilatNoktasi,
       is_vergi_harc: duzIsVergiHarc,
       is_otopark_harci: duzIsVergiHarc && duzHarcTuru === 'otopark',
@@ -568,39 +607,49 @@ export default function Gelirler() {
               {santiyeler.map((s) => <option key={s.id} value={s.id}>{s.ad}</option>)}
             </select>
 
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <select style={{ flex: 1, margin: 0 }} value={malikId} onChange={(e) => malikSecildi(e.target.value)}>
-                <option value="">Malik seç (opsiyonel)...</option>
-                {malikleriSantiyeyeGoreFiltrele(santiyeId).map((m) => <option key={m.id} value={m.id}>{m.ad_soyad}</option>)}
-              </select>
-              <button type="button" onClick={() => setYeniMalikAcik(!yeniMalikAcik)} style={{ padding: '8px 12px', background: '#f0f0ed', border: '1px solid #D3D1C7', borderRadius: 6, cursor: 'pointer', flexShrink: 0, fontWeight: 700, color: '#5F5E5A' }} title="Yeni Malik Ekle">
-                + Ekle
-              </button>
-            </div>
+            {!isDevletDestegi ? (
+              <>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <select style={{ flex: 1, margin: 0 }} value={malikId} onChange={(e) => malikSecildi(e.target.value)}>
+                    <option value="">Malik seç (opsiyonel)...</option>
+                    {malikleriSantiyeyeGoreFiltrele(santiyeId).map((m) => <option key={m.id} value={m.id}>{m.ad_soyad}</option>)}
+                  </select>
+                  <button type="button" onClick={() => setYeniMalikAcik(!yeniMalikAcik)} style={{ padding: '8px 12px', background: '#f0f0ed', border: '1px solid #D3D1C7', borderRadius: 6, cursor: 'pointer', flexShrink: 0, fontWeight: 700, color: '#5F5E5A' }} title="Yeni Malik Ekle">
+                    + Ekle
+                  </button>
+                </div>
 
-            {yeniMalikAcik && (
-              <div style={{ background: '#F8F7F2', border: '1px solid #D3D1C7', padding: 12, borderRadius: 8, marginBottom: 12, marginTop: -6 }}>
-                <p style={{ margin: '0 0 10px 0', fontSize: 13, fontWeight: 700, color: '#2C3E50' }}>Yeni Malik Ekle</p>
-                <input type="text" placeholder="Ad Soyad *" value={yeniMalikAd} onChange={(e) => setYeniMalikAd(e.target.value)} style={{ marginBottom: 8 }} />
-                <input type="text" placeholder="Telefon" value={yeniMalikTelefon} onChange={(e) => setYeniMalikTelefon(e.target.value)} style={{ marginBottom: 8 }} />
-                <div className="ekleme-satiri-2" style={{ marginBottom: 8 }}>
-                  <input type="text" placeholder="Mesken Türü (Daire vb.)" value={yeniMalikMeskenTuru} onChange={(e) => setYeniMalikMeskenTuru(e.target.value)} />
-                  <input type="text" placeholder="Daire No" value={yeniMalikDaireNo} onChange={(e) => setYeniMalikDaireNo(e.target.value)} />
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button type="button" onClick={() => setYeniMalikAcik(false)} style={{ flex: 1, padding: '8px', background: '#e0ded6', border: 'none', borderRadius: 6, cursor: 'pointer', color: '#5F5E5A', fontWeight: 600 }}>Vazgeç</button>
-                  <button type="button" onClick={malikEkleHizli} disabled={yukleniyor} style={{ flex: 1, padding: '8px', background: '#0F6E56', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>{yukleniyor ? 'Kaydediliyor...' : 'Kaydet'}</button>
-                </div>
+                {yeniMalikAcik && (
+                  <div style={{ background: '#F8F7F2', border: '1px solid #D3D1C7', padding: 12, borderRadius: 8, marginBottom: 12, marginTop: -6 }}>
+                    <p style={{ margin: '0 0 10px 0', fontSize: 13, fontWeight: 700, color: '#2C3E50' }}>Yeni Malik Ekle</p>
+                    <input type="text" placeholder="Ad Soyad *" value={yeniMalikAd} onChange={(e) => setYeniMalikAd(e.target.value)} style={{ marginBottom: 8 }} />
+                    <input type="text" placeholder="Telefon" value={yeniMalikTelefon} onChange={(e) => setYeniMalikTelefon(e.target.value)} style={{ marginBottom: 8 }} />
+                    <div className="ekleme-satiri-2" style={{ marginBottom: 8 }}>
+                      <input type="text" placeholder="Mesken Türü (Daire vb.)" value={yeniMalikMeskenTuru} onChange={(e) => setYeniMalikMeskenTuru(e.target.value)} />
+                      <input type="text" placeholder="Daire No" value={yeniMalikDaireNo} onChange={(e) => setYeniMalikDaireNo(e.target.value)} />
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" onClick={() => setYeniMalikAcik(false)} style={{ flex: 1, padding: '8px', background: '#e0ded6', border: 'none', borderRadius: 6, cursor: 'pointer', color: '#5F5E5A', fontWeight: 600 }}>Vazgeç</button>
+                      <button type="button" onClick={malikEkleHizli} disabled={yukleniyor} style={{ flex: 1, padding: '8px', background: '#0F6E56', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>{yukleniyor ? 'Kaydediliyor...' : 'Kaydet'}</button>
+                    </div>
+                  </div>
+                )}
+
+                <CariAramaSecici
+                  deger={odemeYapanAdi}
+                  onDegisti={cariSecildi}
+                  placeholder="Cari / Ortak Ara (opsiyonel)..."
+                />
+
+                <input type="text" placeholder="Ödeme yapanın adı" value={odemeYapanAdi} onChange={(e) => setOdemeYapanAdi(e.target.value)} />
+              </>
+            ) : (
+              <div style={{ background: '#E0F2FE', border: '1px solid #7DD3FC', borderRadius: 8, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#0369A1' }}>🏛️ Ödeyen Cari (Otomatik):</span>
+                <strong style={{ fontSize: 13.5, color: '#0C4A6E' }}>{YARISI_BIZDEN_CARI_AD}</strong>
+                <span style={{ fontSize: 11, color: '#0369A1' }}>Malik seçilmez; bu tahsilat doğrudan &ldquo;{YARISI_BIZDEN_CARI_AD}&rdquo; carisine işlenir.</span>
               </div>
             )}
-
-            <CariAramaSecici
-              deger={odemeYapanAdi}
-              onDegisti={cariSecildi}
-              placeholder="Cari / Ortak Ara (opsiyonel)..."
-            />
-
-            <input type="text" placeholder="Ödeme yapanın adı" value={odemeYapanAdi} onChange={(e) => setOdemeYapanAdi(e.target.value)} />
 
             <div className="ekleme-satiri-2">
               <input type="text" placeholder="Tahsilat tutarı (₺)..." value={tutar} onChange={(e) => setTutar(formatInputTutar(e.target.value))} onKeyDown={sadeceSayiTuslari} />
@@ -692,7 +741,13 @@ export default function Gelirler() {
                   setIsDevletDestegi(val)
                   if (val) {
                     setTahsilatNoktasi('Ruha Emlak Bank')
-                    if (!odemeYapanAdi) setOdemeYapanAdi('Emlak Katılım - Yarısı Bizden')
+                    setMalikId('')
+                    setYeniMalikAcik(false)
+                    setSecilenCariId(null)
+                    setOdemeYapanAdi(YARISI_BIZDEN_CARI_AD)
+                  } else if (odemeYapanAdi === YARISI_BIZDEN_CARI_AD) {
+                    setOdemeYapanAdi('')
+                    setSecilenCariId(null)
                   }
                 }}
                 style={{ width: 16, height: 16, accentColor: '#0284C7', cursor: 'pointer' }}
@@ -927,7 +982,19 @@ export default function Gelirler() {
                     )}
 
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', background: duzIsDevletDestegi ? '#E0F2FE' : '#f9f9f9', padding: '6px 8px', borderRadius: 6, border: `1px solid ${duzIsDevletDestegi ? '#0284C7' : '#eee'}` }}>
-                      <input type="checkbox" checked={duzIsDevletDestegi} onChange={(e) => setDuzIsDevletDestegi(e.target.checked)} style={{ width: 14, height: 14, accentColor: '#0284C7' }} />
+                      <input
+                        type="checkbox"
+                        checked={duzIsDevletDestegi}
+                        onChange={(e) => {
+                          const val = e.target.checked
+                          setDuzIsDevletDestegi(val)
+                          if (val) {
+                            setDuzTahsilatNoktasi('Ruha Emlak Bank')
+                            setDuzOdemeYapan(YARISI_BIZDEN_CARI_AD)
+                          }
+                        }}
+                        style={{ width: 14, height: 14, accentColor: '#0284C7' }}
+                      />
                       <span style={{ fontSize: 12, fontWeight: duzIsDevletDestegi ? 600 : 400, color: duzIsDevletDestegi ? '#0369A1' : '#555' }}>🏛️ Yarısı Bizden (Devlet Desteği) Ödemesidir</span>
                     </label>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>

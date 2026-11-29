@@ -30,13 +30,21 @@ import {
 import AjanlarPromptPanel from '../components/AjanlarPromptPanel'
 
 const ORNEK_KOMUTLAR = [
-  'Gökkuşağı Yapı\'nın telefon numarası neydi?',
-  'Bu hafta vadesi gelen çek var mı?',
-  'Dilek Erdoğan\'ın Yarısı Bizden bina numarası kaç?',
   'Erdoğan Gökmen şantiyesinde QNB karttan 3.200 TL nalbur gideri yaptık',
-  'Ahmet Usta elektrikçi 0532 555 44 33 rehbere ekle',
-  'Dilek Erdoğan 3 nolu malike Cuma\'ya kadar banyo seramiği sözü verdim',
+  'Dilek Erdoğan şantiyesi için Yarısı Bizden 2. aşama 1.500.000 TL yattı',
+  'Erdoğan Gökmen şantiyesine bugün 4 saat JCB çağırdık',
+  'Ahmet Yapı\'dan Erdoğan Gökmen temel için 20 ton demir 480.000 TL sipariş verdim, Cuma gelecek',
+  'Bu hafta vadesi gelen çek var mı?',
+  'Gökkuşağı Yapı\'nın telefon numarası neydi?',
 ]
+
+const BOOLEAN_ALANLAR = new Set([
+  'isDevletDestegi',
+  'isVergiHarc',
+  'gecmisDonem',
+  'tablodaGizli',
+  'mahsupTaseronAdina',
+])
 
 const ALAN_ETIKETLERI = {
   baslik: 'Başlık',
@@ -45,7 +53,41 @@ const ALAN_ETIKETLERI = {
   tarih: 'Tarih',
   santiyeAd: 'Şantiye',
   odemeYontemi: 'Ödeme Yöntemi',
+  taksitSayisi: 'Taksit Sayısı',
   tahsilatNoktasi: 'Tahsilat Noktası',
+  isDevletDestegi: 'Yarısı Bizden (Devlet Desteği)',
+  devletDestegiAsama: 'Yarısı Bizden Aşaması',
+  isVergiHarc: 'Vergi / Harç Ödemesi',
+  harcTuru: 'Harç Türü (genel / otopark)',
+  gecmisDonem: 'Geçmiş Dönem (Devir)',
+  yon: 'Çek Yönü (verilen / alinan)',
+  odemeKonusu: 'Ödeme Konusu',
+  banka: 'Banka',
+  cekSeriNo: 'Çek Seri No',
+  verilisTarihi: 'Veriliş / Alınış Tarihi',
+  cekVadesi: 'Çek Vadesi',
+  cikisNoktasi: 'Çıkış Kasası',
+  girisNoktasi: 'Giriş Kasası',
+  projeAd: 'Danışmanlık Projesi',
+  evrakNo: 'Evrak No',
+  odemeKaynagi: 'Ödeme Kaynağı / Kasa',
+  tablodaGizli: 'Müşteri Tablosunda Gizle',
+  mahsupTaseronAdina: 'Taşeron Adına Mahsup',
+  ucuncuKisiBilgi: '3. Kişi / Alıcı Bilgisi',
+  bagliImalatAd: 'İlgili İmalat (Manuel)',
+  kalemAd: 'İmalat Kalemi',
+  paraBirimi: 'Para Birimi (TL/USD/EUR)',
+  fiyatTipi: 'Fiyat Tipi',
+  nakliyeDurumu: 'Nakliye Durumu',
+  kdvDurumu: 'KDV Durumu',
+  odemeSekli: 'Ödeme Şekli',
+  detay: 'Açıklamalar / Teknik Şartlar',
+  fiyatDurumu: 'Fiyat Modu (belirtilmedi/saatlik/nihai_toplam)',
+  ilkSaatFiyati: '1. Saat Fiyatı (₺)',
+  sonrakiSaatFiyati: 'Sonraki Saatler Fiyatı (₺)',
+  neIcin: 'Ne İçin / İmalat',
+  siparisTarihi: 'Sipariş Tarihi',
+  teslimTarihi: 'Teslim Tarihi',
   aciklama: 'Açıklama',
   ad: 'Ad',
   firma: 'Firma Adı',
@@ -59,17 +101,17 @@ const ALAN_ETIKETLERI = {
   oncelik: 'Öncelik',
   makineTuru: 'Makine Türü',
   calismaSaati: 'Çalışma Saati',
-  toplamTutar: 'Toplam Tutar (₺)',
+  toplamTutar: 'Toplam / Nihai Tutar (₺)',
   cariAdi: 'Firma / Cari',
   adSoyad: 'Çalışan Ad Soyad',
   tcNo: 'T.C. Kimlik No',
   taseronAd: 'Taşeron',
-  islemTuru: 'SGK İşlem (giris/cikis/aktif)',
+  islemTuru: 'İşlem Türü',
   girisTarihi: 'Giriş Tarihi',
   cikisTarihi: 'Çıkış Tarihi',
   gosterilecekGun: 'Gösterilecek Gün',
   notMetni: 'Not',
-  tip: 'Fatura Tipi (kesilecek/iade)',
+  tip: 'Tip',
   firmaAd: 'Firma Adı',
   vergiNo: 'Vergi No',
   kdvOrani: 'KDV Oranı (%)',
@@ -852,24 +894,65 @@ export default function OtomasyonMerkezi() {
                   </div>
 
                   {/* Düzenlenebilir Alanlar */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8, background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 10, padding: 10 }}>
-                    {alanlar.map(([alanKey, alanVal]) => (
-                      <div key={alanKey}>
-                        <label style={{ fontSize: 10.5, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>
-                          {ALAN_ETIKETLERI[alanKey] || alanKey}
-                        </label>
-                        {k.durum === 'bekliyor' ? (
-                          <input
-                            type="text"
-                            value={alanVal ?? ''}
-                            onChange={(e) => taslakAlaniGuncelle(k.id, alanKey, e.target.value)}
-                            style={{ width: '100%', padding: '6px 8px', fontSize: 12.5, boxSizing: 'border-box' }}
-                          />
-                        ) : (
-                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0F172A' }}>{String(alanVal ?? '—')}</div>
-                        )}
-                      </div>
-                    ))}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 8, background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 10, padding: 10 }}>
+                    {alanlar.map(([alanKey, alanVal]) => {
+                      const isBool = BOOLEAN_ALANLAR.has(alanKey) || typeof alanVal === 'boolean'
+                      const isBos = !isBool && (alanVal === '' || alanVal === null || alanVal === undefined)
+                      const isUzunMetin = alanKey === 'detay' || String(alanVal || '').includes('\n')
+                      return (
+                        <div key={alanKey} style={isUzunMetin ? { gridColumn: '1 / -1' } : undefined}>
+                          {isBool ? (
+                            k.durum === 'bekliyor' ? (
+                              <label style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 9px', borderRadius: 8, background: Boolean(alanVal) && String(alanVal) !== 'false' ? '#E0F2FE' : '#FFFFFF', border: '1px solid #CBD5E1', cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#334155', marginTop: 14 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(alanVal) && String(alanVal) !== 'false'}
+                                  onChange={(e) => taslakAlaniGuncelle(k.id, alanKey, e.target.checked)}
+                                />
+                                <span>{ALAN_ETIKETLERI[alanKey] || alanKey}</span>
+                              </label>
+                            ) : (
+                              <div>
+                                <label style={{ fontSize: 10.5, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>
+                                  {ALAN_ETIKETLERI[alanKey] || alanKey}
+                                </label>
+                                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0F172A' }}>
+                                  {Boolean(alanVal) && String(alanVal) !== 'false' ? 'Evet' : 'Hayır'}
+                                </div>
+                              </div>
+                            )
+                          ) : (
+                            <>
+                              <label style={{ fontSize: 10.5, fontWeight: 700, color: isBos && k.durum === 'bekliyor' ? '#B45309' : '#64748B', display: 'block', marginBottom: 3 }}>
+                                {ALAN_ETIKETLERI[alanKey] || alanKey}
+                                {isBos && k.durum === 'bekliyor' ? ' (Boş)' : ''}
+                              </label>
+                              {k.durum === 'bekliyor' ? (
+                                isUzunMetin ? (
+                                  <textarea
+                                    rows={2}
+                                    value={alanVal ?? ''}
+                                    placeholder="Doldurulmadı — eklemek için yazın..."
+                                    onChange={(e) => taslakAlaniGuncelle(k.id, alanKey, e.target.value)}
+                                    style={{ width: '100%', padding: '6px 8px', fontSize: 12.5, boxSizing: 'border-box', borderRadius: 6, border: isBos ? '1.5px dashed #F59E0B' : '1px solid #CBD5E1', background: isBos ? '#FFFBEB' : '#FFFFFF', fontFamily: 'inherit' }}
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={alanVal ?? ''}
+                                    placeholder="Boş — gerekirse doldurun..."
+                                    onChange={(e) => taslakAlaniGuncelle(k.id, alanKey, e.target.value)}
+                                    style={{ width: '100%', padding: '6px 8px', fontSize: 12.5, boxSizing: 'border-box', border: isBos ? '1.5px dashed #F59E0B' : '1px solid #CBD5E1', background: isBos ? '#FFFBEB' : '#FFFFFF', borderRadius: 6 }}
+                                  />
+                                )
+                              ) : (
+                                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0F172A', whiteSpace: 'pre-wrap' }}>{String(alanVal || '—')}</div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
 
                   {/* Orijinal Mesaj & Ekli Görsel */}
