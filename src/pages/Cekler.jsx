@@ -6,7 +6,15 @@ import { paraFormatla, sadeceSayiTuslari, formatInputTutar, temizleTutar } from 
 import CariAramaSecici from '../components/CariAramaSecici'
 import BelgeTarayici from '../components/BelgeTarayici'
 import MobilPanoYapistirModal from '../components/MobilPanoYapistirModal'
-import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
+import WhatsappGrupPaylasModal from '../components/WhatsappGrupPaylasModal'
+import {
+  VARSAYILAN_WP_GRUPLAR,
+  wpGruplariYukle,
+  paylasimSayaclariYukle,
+  paylasimSayacArtir,
+  muhasebeGrupSayisiGetir,
+  paylasimGrupOzetGetir
+} from '../lib/paylasimSayac'
 import { uploadToGoogleDrive, moveToSilinenler, getGoogleDriveInlineImageUrl, getGoogleDriveViewUrl } from '../lib/googleDrive'
 
 const bugun = () => new Date().toISOString().slice(0, 10)
@@ -62,6 +70,8 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
   const [duzCokluSantiyeAcik, setDuzCokluSantiyeAcik] = useState(false)
   const [duzSantiyeDagilimi, setDuzSantiyeDagilimi] = useState([])
   const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
+  const [wpGruplar, setWpGruplar] = useState(VARSAYILAN_WP_GRUPLAR)
+  const [paylasModalKayit, setPaylasModalKayit] = useState(null)
   const [tarayiciAcik, setTarayiciAcik] = useState(false)
   const [panoModalAcik, setPanoModalAcik] = useState(false)
 
@@ -204,6 +214,7 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
 
   const cekleriYukle = async () => {
     paylasimSayaclariYukle().then((h) => setPaylasimSayaclari(h || {}))
+    wpGruplariYukle().then((g) => setWpGruplar(g || VARSAYILAN_WP_GRUPLAR))
     let query = supabase.from('cekler').select('*, santiyeler(ad), profiles(ad_soyad)').order('created_at', { ascending: false })
     const { data, error } = await query
     if (error) { alert('Çekler yüklenemedi: ' + error.message); return }
@@ -452,7 +463,7 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
   const mobilCihaz = () => navigator.maxTouchPoints > 0
 
   // WhatsApp ile Görsel ve Metin Paylaşım Fonksiyonu
-  const cekPaylas = async (c) => {
+  const cekPaylas = async (c, grup = null) => {
     try {
       let santiyeMetni = ''
       if (c.santiye_dagilimi && c.santiye_dagilimi.length > 0) {
@@ -506,11 +517,14 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
         }
       }
 
-      const guncel = await paylasimSayacArtir(`cek-${c.id}`, profile?.ad_soyad || '')
+      const hedefGrupId = grup?.id || 'muhasebe'
+      const muhasebeSayar = grup ? Boolean(grup.muhasebeSayar) : true
+      const guncel = await paylasimSayacArtir(`cek-${c.id}`, profile?.ad_soyad || '', hedefGrupId)
       setPaylasimSayaclari(guncel)
-      if (!c.muhasebe_paylasim) {
+      if (muhasebeSayar && !c.muhasebe_paylasim) {
         await muhasebePaylasimGuncelle(c.id, true)
       }
+      setPaylasModalKayit(null)
     } catch (err) {
       if (err.name !== 'AbortError') {
         console.error('Paylaşım hatası:', err)
@@ -998,12 +1012,16 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
               </div>
             )}
 
-            {/* Muhasebe Paylaşım Kutucuğu & WhatsApp Sayacı */}
+            {/* Muhasebe Paylaşım Kutucuğu & Grup Bazlı WhatsApp Sayacı */}
             {(() => {
-              const wpSayi = paylasimAdetGetir(paylasimSayaclari, `cek-${c.id}`)
+              const wpSayi = muhasebeGrupSayisiGetir(paylasimSayaclari, `cek-${c.id}`, wpGruplar)
+              const grupOzeti = paylasimGrupOzetGetir(paylasimSayaclari, `cek-${c.id}`, wpGruplar)
+              const ozetMetin = grupOzeti.length > 0
+                ? grupOzeti.map((gr) => `${gr.ikon || '💬'} ${gr.ad}: ${gr.count}x`).join(' • ')
+                : 'WhatsApp grubu seçerek paylaş'
               return (
                 <>
-                  <label style={{
+                  <label title={ozetMetin} style={{
                     display: 'flex',
                     alignItems: 'center',
                     gap: 8,
@@ -1027,14 +1045,15 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
                     <span>{c.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
                     {wpSayi > 0 && (
                       <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
-                        💬 {wpSayi} kez
+                        📊 {wpSayi} kez
                       </span>
                     )}
                   </label>
 
                   {/* WhatsApp ile Görsel ve Metin Gönderme Butonu */}
                   <button 
-                    onClick={() => cekPaylas(c)}
+                    onClick={() => setPaylasModalKayit(c)}
+                    title={ozetMetin}
                     style={{ 
                       marginTop: 6, 
                       width: '100%', 
@@ -1077,6 +1096,18 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
         onGorsel={(file) => {
           setBelge(file)
           setPanoModalAcik(false)
+        }}
+      />
+      <WhatsappGrupPaylasModal
+        acik={Boolean(paylasModalKayit)}
+        onKapat={() => setPaylasModalKayit(null)}
+        kayitKey={paylasModalKayit ? `cek-${paylasModalKayit.id}` : ''}
+        kayitBaslik={paylasModalKayit ? `${paylasModalKayit.odeme_konusu || 'Çek'} — ${paraFormatla(paylasModalKayit.tutar)} ₺` : ''}
+        gruplar={wpGruplar}
+        onGruplarDegisti={(yeni) => setWpGruplar(yeni)}
+        paylasimSayaclari={paylasimSayaclari}
+        onGrupSecildi={(grup) => {
+          if (paylasModalKayit) cekPaylas(paylasModalKayit, grup)
         }}
       />
     </div>

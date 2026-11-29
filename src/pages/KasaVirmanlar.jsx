@@ -3,7 +3,15 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { paraFormatla, sadeceSayiTuslari, formatInputTutar, temizleTutar } from '../lib/format'
-import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
+import WhatsappGrupPaylasModal from '../components/WhatsappGrupPaylasModal'
+import {
+  VARSAYILAN_WP_GRUPLAR,
+  wpGruplariYukle,
+  paylasimSayaclariYukle,
+  paylasimSayacArtir,
+  muhasebeGrupSayisiGetir,
+  paylasimGrupOzetGetir
+} from '../lib/paylasimSayac'
 
 const bugun = () => new Date().toISOString().slice(0, 10)
 
@@ -24,6 +32,8 @@ export default function KasaVirmanlar() {
   const [masraflar, setMasraflar] = useState([])
   const [kasaIslemleri, setKasaIslemleri] = useState([])
   const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
+  const [wpGruplar, setWpGruplar] = useState(VARSAYILAN_WP_GRUPLAR)
+  const [paylasModalKayit, setPaylasModalKayit] = useState(null)
   const [yukleniyor, setYukleniyor] = useState(false)
 
   // Form State
@@ -50,6 +60,7 @@ export default function KasaVirmanlar() {
 
   const verileriYukle = async () => {
     paylasimSayaclariYukle().then((h) => setPaylasimSayaclari(h || {}))
+    wpGruplariYukle().then((g) => setWpGruplar(g || VARSAYILAN_WP_GRUPLAR))
     // 1. Ödeme yöntemlerini DB'den çek (Masraflarla ID eşleştirmek için)
     const { data: oData } = await supabase.from('odeme_yontemleri').select('*').order('sira')
     const dbGelen = oData || []
@@ -210,7 +221,7 @@ export default function KasaVirmanlar() {
     setKasaIslemleri((onceki) => onceki.map((islem) => islem.id === id ? { ...islem, muhasebe_paylasim: deger } : islem))
   }
 
-  const whatsappGorselliPaylas = (islem) => {
+  const whatsappGorselliPaylas = (islem, grup = null) => {
     let baslik = ''
     if (islem.tip === 'virman') {
       baslik = '🔄 VİRMAN (TRANSFER)'
@@ -233,10 +244,13 @@ export default function KasaVirmanlar() {
 
     const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(metin)}`
     window.open(whatsappUrl, '_blank')
-    paylasimSayacArtir(`virman-${islem.id}`, profile?.ad_soyad || '').then((g) => setPaylasimSayaclari(g))
-    if (!islem.muhasebe_paylasim) {
+    const hedefGrupId = grup?.id || 'muhasebe'
+    const muhasebeSayar = grup ? Boolean(grup.muhasebeSayar) : true
+    paylasimSayacArtir(`virman-${islem.id}`, profile?.ad_soyad || '', hedefGrupId).then((g) => setPaylasimSayaclari(g))
+    if (muhasebeSayar && !islem.muhasebe_paylasim) {
       muhasebePaylasimGuncelle(islem.id, true)
     }
+    setPaylasModalKayit(null)
   }
 
   // Filtrelenmiş Kasa İşlemleri (Geçmiş Zaman Çizelgesi İçin)
@@ -519,11 +533,15 @@ export default function KasaVirmanlar() {
 
               <div style={{ borderTop: '1px solid #eee', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {(() => {
-                  const wpSayi = paylasimAdetGetir(paylasimSayaclari, `virman-${islem.id}`)
+                  const wpSayi = muhasebeGrupSayisiGetir(paylasimSayaclari, `virman-${islem.id}`, wpGruplar)
+                  const grupOzeti = paylasimGrupOzetGetir(paylasimSayaclari, `virman-${islem.id}`, wpGruplar)
+                  const ozetMetin = grupOzeti.length > 0
+                    ? grupOzeti.map((gr) => `${gr.ikon || '💬'} ${gr.ad}: ${gr.count}x`).join(' • ')
+                    : 'WhatsApp grubu seçerek paylaş'
                   return (
                     <>
-                      {/* Paylaşım Durumu & WhatsApp Sayacı */}
-                      <label style={{
+                      {/* Paylaşım Durumu & Grup Bazlı WhatsApp Sayacı */}
+                      <label title={ozetMetin} style={{
                         display: 'flex', alignItems: 'center', gap: 8,
                         padding: '7px 10px', borderRadius: 6,
                         background: islem.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
@@ -541,7 +559,7 @@ export default function KasaVirmanlar() {
                         <span>{islem.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
                         {wpSayi > 0 && (
                           <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
-                            💬 {wpSayi} kez
+                            📊 {wpSayi} kez
                           </span>
                         )}
                       </label>
@@ -549,7 +567,8 @@ export default function KasaVirmanlar() {
                       {/* WhatsApp Paylaş */}
                       <button
                         className="ekle-buton-genis"
-                        onClick={() => whatsappGorselliPaylas(islem)}
+                        onClick={() => setPaylasModalKayit(islem)}
+                        title={ozetMetin}
                         style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#25D366', color: '#fff', fontSize: 12 }}
                       >
                         💬 WhatsApp ile Paylaş{wpSayi > 0 ? ` (${wpSayi})` : ''}
@@ -564,6 +583,19 @@ export default function KasaVirmanlar() {
         })}
         {gorunenKasaIslemleri.length === 0 && <p className="bos-mesaj">Henüz kasa işlemi bulunmuyor (veya filtreye uygun kayıt yok).</p>}
       </div>
+
+      <WhatsappGrupPaylasModal
+        acik={Boolean(paylasModalKayit)}
+        onKapat={() => setPaylasModalKayit(null)}
+        kayitKey={paylasModalKayit ? `virman-${paylasModalKayit.id}` : ''}
+        kayitBaslik={paylasModalKayit ? `${paylasModalKayit.cikis_noktasi || paylasModalKayit.giris_noktasi || 'Kasa İşlemi'} — ${paraFormatla(paylasModalKayit.tutar)} ₺` : ''}
+        gruplar={wpGruplar}
+        onGruplarDegisti={(yeni) => setWpGruplar(yeni)}
+        paylasimSayaclari={paylasimSayaclari}
+        onGrupSecildi={(grup) => {
+          if (paylasModalKayit) whatsappGorselliPaylas(paylasModalKayit, grup)
+        }}
+      />
 
     </div>
   )

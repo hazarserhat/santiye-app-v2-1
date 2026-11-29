@@ -19,7 +19,15 @@ import {
 import CariAramaSecici from '../components/CariAramaSecici'
 import BelgeTarayici from '../components/BelgeTarayici'
 import MobilPanoYapistirModal from '../components/MobilPanoYapistirModal'
-import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
+import WhatsappGrupPaylasModal from '../components/WhatsappGrupPaylasModal'
+import {
+  VARSAYILAN_WP_GRUPLAR,
+  wpGruplariYukle,
+  paylasimSayaclariYukle,
+  paylasimSayacArtir,
+  muhasebeGrupSayisiGetir,
+  paylasimGrupOzetGetir
+} from '../lib/paylasimSayac'
 import { SayfaBaslik, BosDurum } from '../components/OrtakBilesenler'
 import Cekler from './Cekler'
 import PlanlananOdemeler from './PlanlananOdemeler'
@@ -254,13 +262,14 @@ export default function Finans() {
   const [tarayiciHedef, setTarayiciHedef] = useState(null) // { onTarandi: (file) => void }
   const [panoModalHedef, setPanoModalHedef] = useState(null) // { onGorsel: (file) => void }
 
-  // WhatsApp Paylaşım Sayaçları ({ [item.key]: { count, sonPaylasim, paylasan } })
+  // WhatsApp Paylaşım Sayaçları ve Hedef Gruplar
   const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
+  const [wpGruplar, setWpGruplar] = useState(VARSAYILAN_WP_GRUPLAR)
 
-  // Satır İçi Hızlı Düzenleme, Kayıt Bilgisi & Universal Paylaş Menüsü
+  // Satır İçi Hızlı Düzenleme, Kayıt Bilgisi & Grup Seçimli Paylaş Modalı
   const [duzenlenenKey, setDuzenlenenKey] = useState(null)
   const [duzForm, setDuzForm] = useState({})
-  const [paylasMenuKey, setPaylasMenuKey] = useState(null)
+  const [paylasModalItem, setPaylasModalItem] = useState(null)
   const [bilgiMenuKey, setBilgiMenuKey] = useState(null)
   const [kopyalandiKey, setKopyalandiKey] = useState(null)
 
@@ -336,6 +345,7 @@ export default function Finans() {
 
   const tumVerileriYukle = async () => {
     paylasimSayaclariYukle().then((harita) => setPaylasimSayaclari(harita || {}))
+    wpGruplariYukle().then((g) => setWpGruplar(g || VARSAYILAN_WP_GRUPLAR))
 
     const sorgular = [
       supabase.from('masraf_kategorileri').select('*').order('ad'),
@@ -1065,10 +1075,12 @@ export default function Finans() {
     await muhasebeDurumAyarla(item, !item.muhasebePaylasim)
   }
 
-  const whatsappPaylasimiKaydet = async (item) => {
-    const guncelHarita = await paylasimSayacArtir(item.key, profile?.ad_soyad || '')
+  const whatsappPaylasimiKaydet = async (item, grup = null) => {
+    const hedefGrupId = grup?.id || 'muhasebe'
+    const muhasebeSayar = grup ? Boolean(grup.muhasebeSayar) : true
+    const guncelHarita = await paylasimSayacArtir(item.key, profile?.ad_soyad || '', hedefGrupId)
     setPaylasimSayaclari(guncelHarita)
-    if (item.kaynak !== 'danismanlik' && !item.muhasebePaylasim) {
+    if (muhasebeSayar && item.kaynak !== 'danismanlik' && !item.muhasebePaylasim) {
       await muhasebeDurumAyarla(item, true)
     }
   }
@@ -1362,7 +1374,7 @@ export default function Finans() {
     ).trim()
   }
 
-  const sistemPaylas = async (item) => {
+  const sistemPaylas = async (item, grup = null) => {
     const metin = paylasMetniOlustur(item, false)
     const metinVeLink = paylasMetniOlustur(item, true)
     try {
@@ -1384,26 +1396,37 @@ export default function Finans() {
 
       if (dosyalar.length > 0 && navigator.canShare && navigator.canShare({ files: dosyalar })) {
         await navigator.share({ title: `${item.etiket} - ${item.baslik}`, text: metin, files: dosyalar })
-        await whatsappPaylasimiKaydet(item)
+        await whatsappPaylasimiKaydet(item, grup)
       } else if (navigator.share) {
         await navigator.share({ title: `${item.etiket} - ${item.baslik}`, text: metinVeLink })
-        await whatsappPaylasimiKaydet(item)
+        await whatsappPaylasimiKaydet(item, grup)
+      } else {
+        window.open('https://wa.me/?text=' + encodeURIComponent(metinVeLink), '_blank')
+        await whatsappPaylasimiKaydet(item, grup)
       }
-      setPaylasMenuKey(null)
+      setPaylasModalItem(null)
     } catch (err) {
-      if (err?.name !== 'AbortError') {
-        console.warn('Sistem paylaşımı başarısız:', err)
-      }
+      if (err?.name === 'AbortError') return
+      // Mobil tarayıcı dosya indirme sonrası paylaşım iznini düşürdüyse doğrudan WhatsApp linkine geç
+      window.open('https://wa.me/?text=' + encodeURIComponent(metinVeLink), '_blank')
+      await whatsappPaylasimiKaydet(item, grup)
+      setPaylasModalItem(null)
     }
   }
 
-  const universalPaylasTetikle = (item) => {
+  const grubaWhatsappPaylas = async (item, grup) => {
     const isMobil = navigator.maxTouchPoints > 0
     if (isMobil && navigator.share) {
-      sistemPaylas(item)
+      await sistemPaylas(item, grup)
       return
     }
-    setPaylasMenuKey((prev) => (prev === item.key ? null : item.key))
+    window.open('https://wa.me/?text=' + encodeURIComponent(paylasMetniOlustur(item, true)), '_blank')
+    await whatsappPaylasimiKaydet(item, grup)
+    setPaylasModalItem(null)
+  }
+
+  const universalPaylasTetikle = (item) => {
+    setPaylasModalItem(item)
   }
 
   const metinPanoyaKopyala = async (item) => {
@@ -1413,8 +1436,8 @@ export default function Finans() {
       setKopyalandiKey(item.key)
       setTimeout(() => {
         setKopyalandiKey(null)
-        setPaylasMenuKey(null)
-      }, 1200)
+        setPaylasModalItem(null)
+      }, 1000)
     } catch {
       alert('Panoya kopyalanamadı.')
     }
@@ -3349,9 +3372,14 @@ export default function Finans() {
 
                                 {/* Kart Alt Aksiyon Çubuğu */}
                                 <div className="finans-aksiyon-bar">
-                                  {/* Satır 1 (Mobilde Yarı Yarıya): Paylaşıldı/Paylaşılmadı + Paylaş (WhatsApp Sayacı) */}
+                                  {/* Satır 1 (Mobilde Yarı Yarıya): Paylaşıldı/Paylaşılmadı + Grup Seçimli Paylaş (WhatsApp Sayacı) */}
                                   {(() => {
-                                    const wpSayi = paylasimAdetGetir(paylasimSayaclari, item.key)
+                                    const muhasebeWpSayi = muhasebeGrupSayisiGetir(paylasimSayaclari, item.key, wpGruplar)
+                                    const grupOzeti = paylasimGrupOzetGetir(paylasimSayaclari, item.key, wpGruplar)
+                                    const digerWpSayi = grupOzeti.filter((g) => !g.muhasebeSayar).reduce((t, g) => t + g.count, 0)
+                                    const ozetMetin = grupOzeti.length > 0
+                                      ? grupOzeti.map((g) => `${g.ikon || '💬'} ${g.ad}: ${g.count}x`).join(' • ')
+                                      : 'WhatsApp grubu seçerek paylaş'
                                     return (
                                   <div className="finans-aksiyon-ust">
                                     {item.kaynak !== 'danismanlik' ? (
@@ -3359,6 +3387,7 @@ export default function Finans() {
                                         type="button"
                                         className="finans-muhasebe-btn"
                                         onClick={() => muhasebeToggle(item)}
+                                        title={ozetMetin}
                                         style={{
                                           padding: '6px 12px',
                                           borderRadius: 9,
@@ -3378,7 +3407,7 @@ export default function Finans() {
                                         }}
                                       >
                                         <span>{item.muhasebePaylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
-                                        {wpSayi > 0 && (
+                                        {muhasebeWpSayi > 0 && (
                                           <span style={{
                                             fontSize: 10.5,
                                             fontWeight: 800,
@@ -3387,7 +3416,7 @@ export default function Finans() {
                                             background: item.muhasebePaylasim ? 'rgba(255,255,255,0.22)' : '#FEF3C7',
                                             color: item.muhasebePaylasim ? '#FFFFFF' : '#92400E',
                                           }}>
-                                            💬 {wpSayi}
+                                            📊 {muhasebeWpSayi}
                                           </span>
                                         )}
                                       </button>
@@ -3420,14 +3449,14 @@ export default function Finans() {
                                         type="button"
                                         className="finans-paylas-btn"
                                         onClick={() => universalPaylasTetikle(item)}
-                                        title={wpSayi > 0 ? `WhatsApp'ta ${wpSayi} kez paylaşıldı` : 'Muhasebe ile Paylaş (WhatsApp, Telegram, E-posta)'}
+                                        title={ozetMetin}
                                         style={{
                                           width: '100%',
                                           padding: '6px 12px',
                                           borderRadius: 9,
-                                          border: paylasMenuKey === item.key ? '1.5px solid #0284C7' : (wpSayi > 0 ? '1px solid #86EFAC' : '1px solid #CBD5E1'),
-                                          background: paylasMenuKey === item.key ? '#E0F2FE' : (wpSayi > 0 ? '#F0FDF4' : '#F8FAFC'),
-                                          color: wpSayi > 0 ? '#166534' : '#0F172A',
+                                          border: paylasModalItem?.key === item.key ? '1.5px solid #0284C7' : (muhasebeWpSayi > 0 ? '1px solid #86EFAC' : '1px solid #CBD5E1'),
+                                          background: paylasModalItem?.key === item.key ? '#E0F2FE' : (muhasebeWpSayi > 0 ? '#F0FDF4' : '#F8FAFC'),
+                                          color: muhasebeWpSayi > 0 ? '#166534' : '#0F172A',
                                           fontSize: 12,
                                           fontWeight: 700,
                                           cursor: 'pointer',
@@ -3438,7 +3467,7 @@ export default function Finans() {
                                         }}
                                       >
                                         <span>📤 Paylaş</span>
-                                        {wpSayi > 0 && (
+                                        {muhasebeWpSayi > 0 && (
                                           <span style={{
                                             fontSize: 10.5,
                                             fontWeight: 800,
@@ -3447,80 +3476,22 @@ export default function Finans() {
                                             background: '#25D366',
                                             color: '#FFFFFF',
                                           }}>
-                                            {wpSayi}x
+                                            {muhasebeWpSayi}x
+                                          </span>
+                                        )}
+                                        {digerWpSayi > 0 && (
+                                          <span style={{
+                                            fontSize: 10,
+                                            fontWeight: 700,
+                                            padding: '1px 5px',
+                                            borderRadius: 999,
+                                            background: '#E2E8F0',
+                                            color: '#475569',
+                                          }}>
+                                            +{digerWpSayi}
                                           </span>
                                         )}
                                       </button>
-
-                                      {paylasMenuKey === item.key && (
-                                        <div
-                                          style={{
-                                            position: 'absolute',
-                                            bottom: 'calc(100% + 6px)',
-                                            right: 0,
-                                            zIndex: 60,
-                                            minWidth: 205,
-                                            background: '#FFFFFF',
-                                            border: '1px solid #CBD5E1',
-                                            borderRadius: 12,
-                                            padding: 6,
-                                            boxShadow: '0 12px 28px rgba(15, 23, 42, 0.16)',
-                                            display: 'flex',
-                                            flexDirection: 'column',
-                                            gap: 4
-                                          }}
-                                        >
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              window.open('https://wa.me/?text=' + encodeURIComponent(paylasMetniOlustur(item, true)), '_blank')
-                                              whatsappPaylasimiKaydet(item)
-                                              setPaylasMenuKey(null)
-                                            }}
-                                            style={{ textAlign: 'left', padding: '7px 10px', borderRadius: 8, border: 'none', background: '#F0FDF4', color: '#166534', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-                                          >
-                                            <span>📱 WhatsApp</span>
-                                            {wpSayi > 0 && <span style={{ fontSize: 11, color: '#15803D' }}>{wpSayi} kez</span>}
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              window.open('https://t.me/share/url?url=' + encodeURIComponent(item.belgeUrl || window.location.origin) + '&text=' + encodeURIComponent(paylasMetniOlustur(item, true)), '_blank')
-                                              setPaylasMenuKey(null)
-                                            }}
-                                            style={{ textAlign: 'left', padding: '7px 10px', borderRadius: 8, border: 'none', background: '#EFF6FF', color: '#1D4ED8', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                                          >
-                                            ✈️ Telegram
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              const konu = `${item.etiket} — ${item.santiyeAd || ''} — ${paraFormatla(item.tutar)} TL`
-                                              window.location.href = `mailto:?subject=${encodeURIComponent(konu)}&body=${encodeURIComponent(paylasMetniOlustur(item, true))}`
-                                              setPaylasMenuKey(null)
-                                            }}
-                                            style={{ textAlign: 'left', padding: '7px 10px', borderRadius: 8, border: 'none', background: '#F8FAFC', color: '#334155', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                                          >
-                                            ✉️ E-posta
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => metinPanoyaKopyala(item)}
-                                            style={{ textAlign: 'left', padding: '7px 10px', borderRadius: 8, border: 'none', background: kopyalandiKey === item.key ? '#DCFCE7' : '#F8FAFC', color: kopyalandiKey === item.key ? '#166534' : '#334155', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                                          >
-                                            {kopyalandiKey === item.key ? '✓ Panoya Kopyalandı' : '📋 Metni Kopyala'}
-                                          </button>
-                                          {typeof navigator !== 'undefined' && navigator.share && (
-                                            <button
-                                              type="button"
-                                              onClick={() => sistemPaylas(item)}
-                                              style={{ textAlign: 'left', padding: '7px 10px', borderRadius: 8, border: 'none', background: '#EEF2FF', color: '#4338CA', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                                            >
-                                              🌐 Diğer Uygulamalar
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
                                     </div>
                                   </div>
                                     )
@@ -3662,6 +3633,33 @@ export default function Finans() {
           panoModalHedef?.onGorsel?.(file)
           setPanoModalHedef(null)
         }}
+      />
+
+      {/* WHATSAPP HEDEF GRUP SEÇİMLİ PAYLAŞIM MODALI */}
+      <WhatsappGrupPaylasModal
+        acik={Boolean(paylasModalItem)}
+        onKapat={() => setPaylasModalItem(null)}
+        kayitKey={paylasModalItem?.key || ''}
+        kayitBaslik={paylasModalItem ? `${paylasModalItem.baslik} — ${paraFormatla(paylasModalItem.tutar)} ₺` : ''}
+        gruplar={wpGruplar}
+        onGruplarDegisti={(yeni) => setWpGruplar(yeni)}
+        paylasimSayaclari={paylasimSayaclari}
+        onGrupSecildi={(grup) => {
+          if (paylasModalItem) grubaWhatsappPaylas(paylasModalItem, grup)
+        }}
+        ekAksiyonlar={paylasModalItem ? {
+          onTelegram: () => {
+            window.open('https://t.me/share/url?url=' + encodeURIComponent(paylasModalItem.belgeUrl || window.location.origin) + '&text=' + encodeURIComponent(paylasMetniOlustur(paylasModalItem, true)), '_blank')
+            setPaylasModalItem(null)
+          },
+          onEposta: () => {
+            const konu = `${paylasModalItem.etiket} — ${paylasModalItem.santiyeAd || ''} — ${paraFormatla(paylasModalItem.tutar)} TL`
+            window.location.href = `mailto:?subject=${encodeURIComponent(konu)}&body=${encodeURIComponent(paylasMetniOlustur(paylasModalItem, true))}`
+            setPaylasModalItem(null)
+          },
+          onKopyala: () => metinPanoyaKopyala(paylasModalItem),
+          kopyalandi: kopyalandiKey === paylasModalItem.key
+        } : null}
       />
     </div>
   )

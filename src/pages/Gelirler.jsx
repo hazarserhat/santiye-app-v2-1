@@ -7,7 +7,15 @@ import { paraFormatla, sadeceSayiTuslari, formatInputTutar, temizleTutar, isOtop
 import CariAramaSecici from '../components/CariAramaSecici'
 import BelgeTarayici from '../components/BelgeTarayici'
 import MobilPanoYapistirModal from '../components/MobilPanoYapistirModal'
-import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
+import WhatsappGrupPaylasModal from '../components/WhatsappGrupPaylasModal'
+import {
+  VARSAYILAN_WP_GRUPLAR,
+  wpGruplariYukle,
+  paylasimSayaclariYukle,
+  paylasimSayacArtir,
+  muhasebeGrupSayisiGetir,
+  paylasimGrupOzetGetir
+} from '../lib/paylasimSayac'
 import Cekler from './Cekler'
 import { SayfaBaslik, BosDurum } from '../components/OrtakBilesenler'
 
@@ -77,6 +85,8 @@ export default function Gelirler() {
   const [duzDevletDestegiAsama, setDuzDevletDestegiAsama] = useState('')
   const [duzYeniBelge, setDuzYeniBelge] = useState(null)
   const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
+  const [wpGruplar, setWpGruplar] = useState(VARSAYILAN_WP_GRUPLAR)
+  const [paylasModalKayit, setPaylasModalKayit] = useState(null)
   const [tarayiciHedef, setTarayiciHedef] = useState(null)
   const [panoModalHedef, setPanoModalHedef] = useState(null)
 
@@ -154,6 +164,7 @@ export default function Gelirler() {
 
   const gelirleriYukle = async () => {
     paylasimSayaclariYukle().then((h) => setPaylasimSayaclari(h || {}))
+    wpGruplariYukle().then((g) => setWpGruplar(g || VARSAYILAN_WP_GRUPLAR))
     const { data, error } = await supabase.from('gelirler').select('*, santiyeler(ad), malikler(ad_soyad)').order('tarih', { ascending: false })
     if (error) { alert('Gelirler yüklenemedi: ' + error.message); return }
     setGelirler(data || [])
@@ -428,7 +439,7 @@ export default function Gelirler() {
     setGelirler((onceki) => onceki.map((g) => g.id === id ? { ...g, muhasebe_paylasim: deger } : g))
   }
 
-  const gelirPaylas = async (g) => {
+  const gelirPaylas = async (g, grup = null) => {
     try {
       let dosyalar = []
       if (g.belge_url) {
@@ -471,11 +482,14 @@ export default function Gelirler() {
         window.open('https://wa.me/?text=' + encodeURIComponent(metinVeLink), '_blank')
       }
 
-      const guncel = await paylasimSayacArtir(`gelir-${g.id}`, profile?.ad_soyad || '')
+      const hedefGrupId = grup?.id || 'muhasebe'
+      const muhasebeSayar = grup ? Boolean(grup.muhasebeSayar) : true
+      const guncel = await paylasimSayacArtir(`gelir-${g.id}`, profile?.ad_soyad || '', hedefGrupId)
       setPaylasimSayaclari(guncel)
-      if (!g.muhasebe_paylasim) {
+      if (muhasebeSayar && !g.muhasebe_paylasim) {
         await muhasebePaylasimGuncelle(g.id, true)
       }
+      setPaylasModalKayit(null)
     } catch (err) {
       if (err.name !== 'AbortError') {
         console.error('Paylaşım hatası:', err)
@@ -1011,12 +1025,16 @@ export default function Gelirler() {
                       </div>
                     )}
 
-                    {/* Muhasebe Paylaşım Kutucuğu & WhatsApp Sayacı */}
+                    {/* Muhasebe Paylaşım Kutucuğu & Grup Bazlı WhatsApp Sayacı */}
                     {(() => {
-                      const wpSayi = paylasimAdetGetir(paylasimSayaclari, `gelir-${g.id}`)
+                      const wpSayi = muhasebeGrupSayisiGetir(paylasimSayaclari, `gelir-${g.id}`, wpGruplar)
+                      const grupOzeti = paylasimGrupOzetGetir(paylasimSayaclari, `gelir-${g.id}`, wpGruplar)
+                      const ozetMetin = grupOzeti.length > 0
+                        ? grupOzeti.map((gr) => `${gr.ikon || '💬'} ${gr.ad}: ${gr.count}x`).join(' • ')
+                        : 'WhatsApp grubu seçerek paylaş'
                       return (
                         <>
-                          <label style={{
+                          <label title={ozetMetin} style={{
                             display: 'flex', alignItems: 'center', gap: 8, marginTop: 10,
                             padding: '7px 10px', borderRadius: 6,
                             background: g.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
@@ -1028,12 +1046,12 @@ export default function Gelirler() {
                             <span>{g.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
                             {wpSayi > 0 && (
                               <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
-                                💬 {wpSayi} kez
+                                📊 {wpSayi} kez
                               </span>
                             )}
                           </label>
 
-                          <button onClick={() => gelirPaylas(g)} style={{ marginTop: 6, width: '100%', padding: '8px 12px', background: '#25D366', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                          <button onClick={() => setPaylasModalKayit(g)} title={ozetMetin} style={{ marginTop: 6, width: '100%', padding: '8px 12px', background: '#25D366', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                             💬 WhatsApp ile Paylaş{wpSayi > 0 ? ` (${wpSayi})` : ''}
                           </button>
                         </>
@@ -1061,6 +1079,18 @@ export default function Gelirler() {
         onGorsel={(file) => {
           panoModalHedef?.onGorsel?.(file)
           setPanoModalHedef(null)
+        }}
+      />
+      <WhatsappGrupPaylasModal
+        acik={Boolean(paylasModalKayit)}
+        onKapat={() => setPaylasModalKayit(null)}
+        kayitKey={paylasModalKayit ? `gelir-${paylasModalKayit.id}` : ''}
+        kayitBaslik={paylasModalKayit ? `${paylasModalKayit.odeme_yapan_adi || paylasModalKayit.malikler?.ad_soyad || 'Gelir'} — ${paraFormatla(paylasModalKayit.tutar)} ₺` : ''}
+        gruplar={wpGruplar}
+        onGruplarDegisti={(yeni) => setWpGruplar(yeni)}
+        paylasimSayaclari={paylasimSayaclari}
+        onGrupSecildi={(grup) => {
+          if (paylasModalKayit) gelirPaylas(paylasModalKayit, grup)
         }}
       />
     </div>
