@@ -1,7 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
-import { paraFormatla, formatInputTutar, temizleTutar } from '../lib/format'
+import { paraFormatla, formatInputTutar, temizleTutar, sadeceSayiTuslari } from '../lib/format'
+import {
+  DANISMANLIK_ODEME_KAYNAKLARI,
+  imalatAnlasmaTutariGetir,
+  imalatHesapOzeti,
+  mahsupWhatsappMetniOlustur
+} from '../lib/danismanlikMahsup'
 import {
   uploadToGoogleDrive,
   moveToSilinenler,
@@ -94,6 +100,10 @@ export default function Danismanliklar() {
   const [yeniTutar, setYeniTutar] = useState('')
   const [yeniNot, setYeniNot] = useState('')
   const [yeniBelge, setYeniBelge] = useState(null)
+  const [yeniOdemeKaynagi, setYeniOdemeKaynagi] = useState('')
+  const [yeniBagliImalatId, setYeniBagliImalatId] = useState('')
+  const [yeniMahsupMu, setYeniMahsupMu] = useState(true)
+  const [yeniFiilenOdenen, setYeniFiilenOdenen] = useState('')
 
   // Düzenleme State'i (Cari)
   const [duzenlenenCariId, setDuzenlenenCariId] = useState(null)
@@ -102,6 +112,7 @@ export default function Danismanliklar() {
   // Yeni İmalat Formu State'leri
   const [yeniIsKalemi, setYeniIsKalemi] = useState('')
   const [yeniBirimFiyat, setYeniBirimFiyat] = useState('')
+  const [yeniAnlasmaTutari, setYeniAnlasmaTutari] = useState('')
   const [yeniFirmaKisi, setYeniFirmaKisi] = useState('')
   const [yeniImalatDurum, setYeniImalatDurum] = useState('anlasildi')
   const [yeniImalatNot, setYeniImalatNot] = useState('')
@@ -452,6 +463,11 @@ export default function Danismanliklar() {
       }
     }
 
+    const isHarcamaModu = islemKategori === 'resmi_harcama' || islemKategori === 'gayriresmi_harcama'
+    const seciliImalat = isHarcamaModu && yeniBagliImalatId
+      ? aktifImalatListesi.find((im) => im.id === yeniBagliImalatId) || null
+      : null
+
     const yeniKayit = {
       id: `yc-cari-${Date.now()}`,
       sira: aktifCariListesi.length + 1,
@@ -467,6 +483,12 @@ export default function Danismanliklar() {
       tahsilat_elden: eTahsilat,
       not_metni: yeniNot.trim(),
       belge_url: belgeUrl,
+      odeme_kaynagi: isHarcamaModu ? (yeniOdemeKaynagi || '') : '',
+      bagli_imalat_id: seciliImalat ? seciliImalat.id : '',
+      bagli_imalat_ad: seciliImalat ? seciliImalat.is_kalemi : '',
+      bagli_taseron_ad: seciliImalat ? (seciliImalat.firma_kisi || '') : '',
+      mahsup_taseron_adina: Boolean(seciliImalat && yeniMahsupMu),
+      fiilen_odenen_kisi: isHarcamaModu ? yeniFiilenOdenen.trim() : '',
       kayit_tarihi: new Date().toISOString()
     }
 
@@ -485,6 +507,10 @@ export default function Danismanliklar() {
     setYeniTutar('')
     setYeniNot('')
     setYeniBelge(null)
+    setYeniOdemeKaynagi('')
+    setYeniBagliImalatId('')
+    setYeniMahsupMu(true)
+    setYeniFiilenOdenen('')
     setYukleniyor(false)
     setFormAcik(false)
   }
@@ -555,11 +581,13 @@ export default function Danismanliklar() {
   const imalatEkle = async (e) => {
     e.preventDefault()
     if (!yeniIsKalemi.trim()) return
+    const anlasmaSayi = yeniAnlasmaTutari ? temizleTutar(yeniAnlasmaTutari) : 0
     const yeni = {
       id: `yc-imalat-${Date.now()}`,
       sira: aktifImalatListesi.length + 1,
       is_kalemi: yeniIsKalemi.trim(),
-      birim_fiyat: yeniBirimFiyat.trim(),
+      birim_fiyat: yeniBirimFiyat.trim() || (anlasmaSayi > 0 ? `${paraFormatla(anlasmaSayi)} ₺` : ''),
+      anlasma_tutari: anlasmaSayi,
       firma_kisi: yeniFirmaKisi.trim(),
       durum: yeniImalatDurum,
       not_metni: yeniImalatNot.trim()
@@ -573,12 +601,16 @@ export default function Danismanliklar() {
     })
     setYeniIsKalemi('')
     setYeniBirimFiyat('')
+    setYeniAnlasmaTutari('')
     setYeniFirmaKisi('')
     setYeniImalatNot('')
   }
 
   const imalatDuzenlemeKaydet = async (id) => {
-    const guncel = aktifImalatListesi.map((x) => (x.id === id ? { ...x, ...duzImalat } : x))
+    const anlasmaSayi = typeof duzImalat.anlasma_tutari === 'string'
+      ? (duzImalat.anlasma_tutari.trim() ? temizleTutar(duzImalat.anlasma_tutari) : 0)
+      : (Number(duzImalat.anlasma_tutari) || 0)
+    const guncel = aktifImalatListesi.map((x) => (x.id === id ? { ...x, ...duzImalat, anlasma_tutari: anlasmaSayi } : x))
     await veriyiKaydet({
       ...veri,
       imalatKayitlar: {
@@ -2182,6 +2214,85 @@ export default function Danismanliklar() {
                     />
                   </div>
 
+                  {(islemKategori === 'resmi_harcama' || islemKategori === 'gayriresmi_harcama') && (() => {
+                    const seciliIm = aktifImalatListesi.find((im) => im.id === yeniBagliImalatId) || null
+                    const seciliOzet = seciliIm ? imalatHesapOzeti(seciliIm, aktifCariListesi) : null
+                    const girilenTutar = Number(temizleTutar(yeniTutar)) || 0
+                    const tahminiKalan = seciliOzet && seciliOzet.anlasmaTutari > 0
+                      ? seciliOzet.kalanBakiye - girilenTutar
+                      : null
+                    return (
+                      <div style={{ gridColumn: '1 / -1', background: yeniBagliImalatId && yeniMahsupMu ? '#FFFBEB' : '#F8FAFC', border: yeniBagliImalatId && yeniMahsupMu ? '1.5px solid #F59E0B' : '1px solid #E2E8F0', borderRadius: 12, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div style={{ fontSize: 12, fontWeight: 800, color: yeniBagliImalatId && yeniMahsupMu ? '#B45309' : '#334155' }}>
+                          ⚡ Ödeme Kaynağı &amp; Anlaşmalı İmalat / Taşeron Adına Ödeme (Mahsup)
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                          <div>
+                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>💳 Ödeme Kaynağı (Kasa / Banka)</label>
+                            <select value={yeniOdemeKaynagi} onChange={(e) => setYeniOdemeKaynagi(e.target.value)} style={ORTAK_INPUT_STIL}>
+                              <option value="">Seçiniz (Opsiyonel)...</option>
+                              {DANISMANLIK_ODEME_KAYNAKLARI.map((k) => <option key={k} value={k}>{k}</option>)}
+                            </select>
+                          </div>
+                          <div>
+                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>🔨 Bağlı İmalat / Anlaşma</label>
+                            <select value={yeniBagliImalatId} onChange={(e) => setYeniBagliImalatId(e.target.value)} style={ORTAK_INPUT_STIL}>
+                              <option value="">— Anlaşmaya bağlı değil —</option>
+                              {aktifImalatListesi.map((im) => {
+                                const t = imalatAnlasmaTutariGetir(im)
+                                return (
+                                  <option key={im.id} value={im.id}>
+                                    {im.is_kalemi}{im.firma_kisi ? ` (${im.firma_kisi})` : ''}{t > 0 ? ` — ${paraFormatla(t)} ₺` : ''}
+                                  </option>
+                                )
+                              })}
+                            </select>
+                          </div>
+                          <div>
+                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
+                              👤 {yeniBagliImalatId && yeniMahsupMu ? 'Parayı Fiilen Alan (Örn: Nakliyeci)' : 'Ödenen Kişi / Firma'}
+                            </label>
+                            <input
+                              type="text"
+                              placeholder={yeniBagliImalatId && yeniMahsupMu ? 'Örn: Ahmet Nakliye' : 'Firma veya kişi adı...'}
+                              value={yeniFiilenOdenen}
+                              onChange={(e) => setYeniFiilenOdenen(e.target.value)}
+                              style={ORTAK_INPUT_STIL}
+                            />
+                          </div>
+                        </div>
+
+                        {yeniBagliImalatId && (
+                          <>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+                              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#B45309', cursor: 'pointer' }}>
+                                <input type="radio" name="danMahsupRol" checked={yeniMahsupMu} onChange={() => setYeniMahsupMu(true)} />
+                                ⚡ Taşeron Adına Ödeme (Anlaşmadan düşülecek)
+                              </label>
+                              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#047857', cursor: 'pointer' }}>
+                                <input type="radio" name="danMahsupRol" checked={!yeniMahsupMu} onChange={() => setYeniMahsupMu(false)} />
+                                ✅ Taşerona Direkt Ödeme
+                              </label>
+                            </div>
+                            {seciliOzet && seciliOzet.anlasmaTutari > 0 && (
+                              <div style={{ fontSize: 12, background: '#FFFFFF', border: '1px solid #FDE68A', borderRadius: 9, padding: '8px 10px', color: '#78350F', display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                                <span>📋 Anlaşma: <strong>{paraFormatla(seciliOzet.anlasmaTutari)} ₺</strong></span>
+                                <span>✅ Direkt Ödenen: <strong>{paraFormatla(seciliOzet.direktOdenen)} ₺</strong></span>
+                                <span>⚡ Kesintiler: <strong>{paraFormatla(seciliOzet.mahsupKesinti)} ₺</strong></span>
+                                <span>
+                                  💰 {girilenTutar > 0 ? 'İşlem Sonrası Kalan' : 'Mevcut Kalan'}:{' '}
+                                  <strong style={{ color: (tahminiKalan ?? seciliOzet.kalanBakiye) < 0 ? '#DC2626' : '#047857' }}>
+                                    {paraFormatla(tahminiKalan ?? seciliOzet.kalanBakiye)} ₺
+                                  </strong>
+                                </span>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )
+                  })()}
+
                   <div style={{ gridColumn: '1 / -1' }}>
                     <label style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 5 }}>
                       📌 Not / Şerh (Opsiyonel)
@@ -2504,6 +2615,50 @@ export default function Danismanliklar() {
                               Evrak: {r.evrak_no}
                             </span>
                           )}
+                          {(r.bagli_imalat_id || r.mahsup_taseron_adina) && (() => {
+                            const im = aktifImalatListesi.find((x) => x.id === r.bagli_imalat_id) || null
+                            const ozet = im ? imalatHesapOzeti(im, aktifCariListesi) : null
+                            const wpMetin = mahsupWhatsappMetniOlustur({
+                              projeAd: aktifProje.ad,
+                              kayit: r,
+                              imalat: im,
+                              ozet,
+                              linkDahil: true
+                            })
+                            return (
+                              <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                                <span style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 800,
+                                  padding: '2px 7px',
+                                  borderRadius: 6,
+                                  background: r.mahsup_taseron_adina ? '#FEF3C7' : '#DCFCE7',
+                                  color: r.mahsup_taseron_adina ? '#B45309' : '#166534',
+                                  border: `1px solid ${r.mahsup_taseron_adina ? '#FCD34D' : '#86EFAC'}`
+                                }}>
+                                  {r.mahsup_taseron_adina ? '⚡ Mahsup:' : '🔨 Anlaşma:'} {im?.is_kalemi || r.bagli_imalat_ad}
+                                  {r.fiilen_odenen_kisi ? ` • Alan: ${r.fiilen_odenen_kisi}` : ''}
+                                </span>
+                                <a
+                                  href={`https://wa.me/?text=${encodeURIComponent(wpMetin)}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="Muhasebeye Mahsup Bildirimi Gönder (WhatsApp)"
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 800,
+                                    padding: '2px 7px',
+                                    borderRadius: 6,
+                                    background: '#25D366',
+                                    color: '#FFFFFF',
+                                    textDecoration: 'none'
+                                  }}
+                                >
+                                  💬 Muhasebeye Bildir
+                                </a>
+                              </div>
+                            )
+                          })()}
                         </td>
                         <td
                           style={{
@@ -3013,10 +3168,23 @@ export default function Danismanliklar() {
               </label>
               <input
                 type="text"
-                placeholder="Örn: 700 TL / M2 veya 160+KDV"
+                placeholder="Örn: 700 TL / M2 veya Götürü"
                 value={yeniBirimFiyat}
                 onChange={(e) => setYeniBirimFiyat(e.target.value)}
                 style={ORTAK_INPUT_STIL}
+              />
+            </div>
+            <div>
+              <label style={{ fontSize: 11.5, fontWeight: 700, color: '#047857', display: 'block', marginBottom: 4 }}>
+                Toplam Anlaşma Tutarı (₺)
+              </label>
+              <input
+                type="text"
+                placeholder="Örn: 1.350.000"
+                value={yeniAnlasmaTutari}
+                onChange={(e) => setYeniAnlasmaTutari(formatInputTutar(e.target.value))}
+                onKeyDown={sadeceSayiTuslari}
+                style={{ ...ORTAK_INPUT_STIL, fontWeight: 700, color: '#047857' }}
               />
             </div>
             <div>
@@ -3079,16 +3247,17 @@ export default function Danismanliklar() {
               background: '#FFFFFF',
               borderRadius: 18,
               border: '1px solid #E2E8F0',
-              overflow: 'hidden',
+              overflowX: 'auto',
               boxShadow: '0 8px 24px rgba(15, 23, 42, 0.04)'
             }}
           >
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5, minWidth: 820 }}>
               <thead>
                 <tr style={{ background: '#F8FAFC', color: '#334155', textAlign: 'left', borderBottom: '2px solid #E2E8F0' }}>
                   <th style={{ padding: '12px 14px', width: 50 }}>NO</th>
                   <th style={{ padding: '12px 14px' }}>İŞ / İMALAT KALEMİ</th>
                   <th style={{ padding: '12px 14px' }}>ANLAŞILAN FİYAT / BİRİM</th>
+                  <th style={{ padding: '12px 14px' }}>ANLAŞMA &amp; MAHSUP BAKİYESİ</th>
                   <th style={{ padding: '12px 14px' }}>FİRMA / KİŞİ</th>
                   <th style={{ padding: '12px 14px' }}>DURUM</th>
                   <th style={{ padding: '12px 14px' }}>NOTLAR</th>
@@ -3098,6 +3267,7 @@ export default function Danismanliklar() {
               <tbody>
                 {aktifImalatListesi.map((im, idx) => {
                   const isEdit = duzenlenenImalatId === im.id
+                  const imOzet = imalatHesapOzeti(im, aktifCariListesi)
                   if (isEdit) {
                     return (
                       <tr key={im.id} style={{ background: '#EEF2FF', borderBottom: '1px solid #CBD5E1' }}>
@@ -3116,6 +3286,16 @@ export default function Danismanliklar() {
                             value={duzImalat.birim_fiyat}
                             onChange={(e) => setDuzImalat({ ...duzImalat, birim_fiyat: e.target.value })}
                             style={{ margin: 0, width: '100%' }}
+                          />
+                        </td>
+                        <td style={{ padding: 8 }}>
+                          <input
+                            type="text"
+                            placeholder="Anlaşma Tutarı (₺)"
+                            value={duzImalat.anlasma_tutari ?? ''}
+                            onChange={(e) => setDuzImalat({ ...duzImalat, anlasma_tutari: formatInputTutar(e.target.value) })}
+                            onKeyDown={sadeceSayiTuslari}
+                            style={{ margin: 0, width: '100%', fontWeight: 700 }}
                           />
                         </td>
                         <td style={{ padding: 8 }}>
@@ -3186,6 +3366,43 @@ export default function Danismanliklar() {
                       <td style={{ padding: '12px 14px', fontWeight: 800, color: '#059669' }}>
                         {im.birim_fiyat || '-'}
                       </td>
+                      <td style={{ padding: '12px 14px' }}>
+                        {imOzet.anlasmaTutari > 0 || imOzet.toplamDusulen > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 12 }}>
+                            {imOzet.anlasmaTutari > 0 && (
+                              <span style={{ color: '#0F172A', fontWeight: 700 }}>
+                                Anlaşma: {paraFormatla(imOzet.anlasmaTutari)} ₺
+                              </span>
+                            )}
+                            {imOzet.direktOdenen > 0 && (
+                              <span style={{ color: '#047857', fontWeight: 600 }}>
+                                ✅ Direkt Ödenen: {paraFormatla(imOzet.direktOdenen)} ₺
+                              </span>
+                            )}
+                            {imOzet.mahsupKesinti > 0 && (
+                              <span style={{ color: '#B45309', fontWeight: 700 }}>
+                                ⚡ Adına Kesinti ({imOzet.mahsupKayitlari.length}): -{paraFormatla(imOzet.mahsupKesinti)} ₺
+                              </span>
+                            )}
+                            {imOzet.anlasmaTutari > 0 && (
+                              <span style={{
+                                marginTop: 2,
+                                display: 'inline-block',
+                                width: 'fit-content',
+                                padding: '2px 8px',
+                                borderRadius: 999,
+                                fontWeight: 800,
+                                background: imOzet.kalanBakiye < 0 ? '#FEE2E2' : '#ECFDF5',
+                                color: imOzet.kalanBakiye < 0 ? '#DC2626' : '#047857'
+                              }}>
+                                Kalan: {paraFormatla(imOzet.kalanBakiye)} ₺
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ color: '#94A3B8', fontSize: 12 }}>Tutar girilmedi</span>
+                        )}
+                      </td>
                       <td style={{ padding: '12px 14px', fontWeight: 600, color: '#334155' }}>
                         {im.firma_kisi || '-'}
                       </td>
@@ -3204,13 +3421,16 @@ export default function Danismanliklar() {
                         </span>
                       </td>
                       <td style={{ padding: '12px 14px', color: '#475569' }}>{im.not_metni || '-'}</td>
-                      <td style={{ padding: '12px 14px', textAlign: 'center' }}>
+                      <td style={{ padding: '12px 14px', textAlign: 'center', whiteSpace: 'nowrap' }}>
                         <button
                           type="button"
                           className="sil-buton"
                           onClick={() => {
                             setDuzenlenenImalatId(im.id)
-                            setDuzImalat({ ...im })
+                            setDuzImalat({
+                              ...im,
+                              anlasma_tutari: im.anlasma_tutari ? formatInputTutar(im.anlasma_tutari) : ''
+                            })
                           }}
                           style={{ marginRight: 6 }}
                         >
