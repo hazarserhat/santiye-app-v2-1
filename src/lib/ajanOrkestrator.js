@@ -1,4 +1,4 @@
-import { operasyonVerisiYukle, operasyonVerisiKaydet } from './operasyonKayit'
+import { supabase } from './supabase'
 
 export const KEY_ASISTAN_AJANLAR = 'asistan_ajan_konfig_v1'
 export const KEY_ASISTAN_CHAT_GUN = 'asistan_chat_aktif_gun_v1'
@@ -282,20 +282,63 @@ function ajanKonfigNormalize(ham) {
   }
 }
 
+async function ajanHamObjesiYukle() {
+  let yerel = null
+  try {
+    const str = localStorage.getItem(KEY_ASISTAN_AJANLAR)
+    if (str) {
+      const p = JSON.parse(str)
+      if (p && typeof p === 'object' && !Array.isArray(p)) yerel = p
+    }
+  } catch { /* ignore */ }
+
+  try {
+    const { data, error } = await supabase
+      .from('sistem_ayarlari')
+      .select('deger')
+      .eq('anahtar', KEY_ASISTAN_AJANLAR)
+      .maybeSingle()
+
+    if (!error && data?.deger) {
+      const uzak = JSON.parse(data.deger)
+      if (uzak && typeof uzak === 'object' && !Array.isArray(uzak)) {
+        try { localStorage.setItem(KEY_ASISTAN_AJANLAR, JSON.stringify(uzak)) } catch { /* ignore */ }
+        return uzak
+      }
+    }
+  } catch (err) {
+    console.warn('Ajan konfig Supabase okuma uyarısı:', err)
+  }
+
+  return yerel
+}
+
+async function ajanHamObjesiKaydet(konfigObj) {
+  const jsonStr = JSON.stringify(konfigObj)
+  try {
+    localStorage.setItem(KEY_ASISTAN_AJANLAR, jsonStr)
+  } catch { /* ignore */ }
+  try {
+    await supabase
+      .from('sistem_ayarlari')
+      .upsert({ anahtar: KEY_ASISTAN_AJANLAR, deger: jsonStr }, { onConflict: 'anahtar' })
+  } catch (err) {
+    console.warn('Ajan konfig Supabase yazma uyarısı:', err)
+  }
+}
+
 export async function ajanKonfigYukle() {
-  const ham = await operasyonVerisiYukle(KEY_ASISTAN_AJANLAR, null)
+  const ham = await ajanHamObjesiYukle()
   const temiz = ajanKonfigNormalize(ham)
-  if (ham && (!ham.konfigVersiyon || Number(ham.konfigVersiyon) < AJAN_KONFIG_VERSIYON)) {
-    try {
-      await operasyonVerisiKaydet(KEY_ASISTAN_AJANLAR, temiz)
-    } catch { /* ignore */ }
+  if (!ham || !ham.konfigVersiyon || Number(ham.konfigVersiyon) < AJAN_KONFIG_VERSIYON) {
+    await ajanHamObjesiKaydet(temiz)
   }
   return temiz
 }
 
 export async function ajanKonfigKaydet(konfig) {
   const temiz = ajanKonfigNormalize({ ...konfig, konfigVersiyon: AJAN_KONFIG_VERSIYON })
-  await operasyonVerisiKaydet(KEY_ASISTAN_AJANLAR, temiz)
+  await ajanHamObjesiKaydet(temiz)
   return temiz
 }
 

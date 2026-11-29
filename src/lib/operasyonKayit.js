@@ -60,7 +60,7 @@ export async function operasyonVerisiYukle(anahtar, varsayilanDeger = []) {
 
   if (yerelListe.length > 0) return yerelListe
 
-  if (varsayilanDeger.length > 0) {
+  if (Array.isArray(varsayilanDeger) && varsayilanDeger.length > 0) {
     try {
       localStorage.setItem(anahtar, JSON.stringify(varsayilanDeger))
     } catch (e) {
