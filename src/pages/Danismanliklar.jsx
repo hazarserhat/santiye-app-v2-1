@@ -102,6 +102,7 @@ export default function Danismanliklar() {
   const [yeniBelge, setYeniBelge] = useState(null)
   const [yeniOdemeKaynagi, setYeniOdemeKaynagi] = useState('')
   const [yeniBagliImalatId, setYeniBagliImalatId] = useState('')
+  const [yeniManuelImalat, setYeniManuelImalat] = useState('')
   const [yeniMahsupMu, setYeniMahsupMu] = useState(true)
   const [yeniFiilenOdenen, setYeniFiilenOdenen] = useState('')
   const [yeniTablodaGizli, setYeniTablodaGizli] = useState(false)
@@ -470,9 +471,15 @@ export default function Danismanliklar() {
     }
 
     const isHarcamaModu = islemKategori === 'resmi_harcama' || islemKategori === 'gayriresmi_harcama'
-    const seciliImalat = isHarcamaModu && yeniBagliImalatId
-      ? aktifImalatListesi.find((im) => im.id === yeniBagliImalatId) || null
+    const manuelImalatTemiz = yeniTablodaGizli ? yeniManuelImalat.trim() : ''
+    const seciliImalat = isHarcamaModu
+      ? (yeniTablodaGizli
+        ? (manuelImalatTemiz
+          ? aktifImalatListesi.find((im) => (im.is_kalemi || '').trim().toLocaleLowerCase('tr-TR') === manuelImalatTemiz.toLocaleLowerCase('tr-TR')) || null
+          : null)
+        : (yeniBagliImalatId ? aktifImalatListesi.find((im) => im.id === yeniBagliImalatId) || null : null))
       : null
+    const finalImalatAd = seciliImalat ? seciliImalat.is_kalemi : manuelImalatTemiz
 
     const yeniKayit = {
       id: `yc-cari-${Date.now()}`,
@@ -491,9 +498,9 @@ export default function Danismanliklar() {
       belge_url: belgeUrl,
       odeme_kaynagi: isHarcamaModu ? (yeniOdemeKaynagi || '') : '',
       bagli_imalat_id: seciliImalat ? seciliImalat.id : '',
-      bagli_imalat_ad: seciliImalat ? seciliImalat.is_kalemi : '',
+      bagli_imalat_ad: finalImalatAd,
       bagli_taseron_ad: seciliImalat ? (seciliImalat.firma_kisi || '') : '',
-      mahsup_taseron_adina: Boolean(seciliImalat && yeniMahsupMu),
+      mahsup_taseron_adina: Boolean(isHarcamaModu && finalImalatAd && yeniMahsupMu),
       fiilen_odenen_kisi: isHarcamaModu ? yeniFiilenOdenen.trim() : '',
       tabloda_gizli: Boolean(isHarcamaModu && yeniTablodaGizli),
       kayit_tarihi: new Date().toISOString()
@@ -516,6 +523,7 @@ export default function Danismanliklar() {
     setYeniBelge(null)
     setYeniOdemeKaynagi('')
     setYeniBagliImalatId('')
+    setYeniManuelImalat('')
     setYeniMahsupMu(true)
     setYeniFiilenOdenen('')
     setYeniTablodaGizli(false)
@@ -2223,17 +2231,41 @@ export default function Danismanliklar() {
                   </div>
 
                   {(islemKategori === 'resmi_harcama' || islemKategori === 'gayriresmi_harcama') && (() => {
-                    const seciliIm = aktifImalatListesi.find((im) => im.id === yeniBagliImalatId) || null
+                    const seciliIm = !yeniTablodaGizli
+                      ? aktifImalatListesi.find((im) => im.id === yeniBagliImalatId) || null
+                      : null
                     const seciliOzet = seciliIm ? imalatHesapOzeti(seciliIm, aktifCariListesi) : null
                     const girilenTutar = Number(temizleTutar(yeniTutar)) || 0
                     const tahminiKalan = seciliOzet && seciliOzet.anlasmaTutari > 0
                       ? seciliOzet.kalanBakiye - girilenTutar
                       : null
+                    const mahsupAktif = yeniTablodaGizli ? Boolean(yeniManuelImalat.trim()) : Boolean(yeniBagliImalatId)
                     return (
-                      <div style={{ gridColumn: '1 / -1', background: yeniBagliImalatId && yeniMahsupMu ? '#FFFBEB' : '#F8FAFC', border: yeniBagliImalatId && yeniMahsupMu ? '1.5px solid #F59E0B' : '1px solid #E2E8F0', borderRadius: 12, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        <div style={{ fontSize: 12, fontWeight: 800, color: yeniBagliImalatId && yeniMahsupMu ? '#B45309' : '#334155' }}>
-                          ⚡ Ödeme Kaynağı &amp; Anlaşmalı İmalat / Taşeron Adına Ödeme (Mahsup)
-                        </div>
+                      <div style={{ gridColumn: '1 / -1', background: (yeniTablodaGizli || (mahsupAktif && yeniMahsupMu)) ? '#FFFBEB' : '#F8FAFC', border: (yeniTablodaGizli || (mahsupAktif && yeniMahsupMu)) ? '1.5px solid #F59E0B' : '1px solid #E2E8F0', borderRadius: 12, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <label style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          padding: '8px 10px',
+                          borderRadius: 9,
+                          background: yeniTablodaGizli ? '#EFF6FF' : '#FFFFFF',
+                          border: `1px solid ${yeniTablodaGizli ? '#93C5FD' : '#E2E8F0'}`,
+                          cursor: 'pointer'
+                        }}>
+                          <input
+                            type="checkbox"
+                            checked={yeniTablodaGizli}
+                            onChange={(e) => setYeniTablodaGizli(e.target.checked)}
+                            style={{ width: 16, height: 16, marginTop: 1, accentColor: '#2563EB', flexShrink: 0 }}
+                          />
+                          <span style={{ fontSize: 12, color: '#1E293B', lineHeight: 1.4 }}>
+                            <strong>🙈 Müşteri Tablosunda Gösterme (Anlaşma Gereği Ödeme)</strong>
+                            <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>
+                              {aktifProje.musteri_adi} ile paylaşılan Cari Cetvel, Mutabakat ve %15 hesaba eklenmez; yalnızca Finans Timeline ve Muhasebe paylaşımında görünür.
+                            </span>
+                          </span>
+                        </label>
+
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
                           <div>
                             <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>💳 Ödeme Kaynağı (Kasa / Banka)</label>
@@ -2243,34 +2275,42 @@ export default function Danismanliklar() {
                             </select>
                           </div>
                           <div>
-                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>🔨 Bağlı İmalat / Anlaşma</label>
-                            <select
-                              value={yeniBagliImalatId}
-                              onChange={(e) => {
-                                const val = e.target.value
-                                setYeniBagliImalatId(val)
-                                setYeniTablodaGizli(Boolean(val))
-                              }}
-                              style={ORTAK_INPUT_STIL}
-                            >
-                              <option value="">— Anlaşmaya bağlı değil —</option>
-                              {aktifImalatListesi.map((im) => {
-                                const t = imalatAnlasmaTutariGetir(im)
-                                return (
-                                  <option key={im.id} value={im.id}>
-                                    {im.is_kalemi}{im.firma_kisi ? ` (${im.firma_kisi})` : ''}{t > 0 ? ` — ${paraFormatla(t)} ₺` : ''}
-                                  </option>
-                                )
-                              })}
-                            </select>
+                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
+                              {yeniTablodaGizli ? '🔨 İlgili İmalat / Neye Ait (Manuel Yazın)' : '🔨 Bağlı İmalat / Anlaşma'}
+                            </label>
+                            {yeniTablodaGizli ? (
+                              <input
+                                type="text"
+                                placeholder="Örn: Çatı İşleri (Ahmet Usta — 1.350.000 ₺ anlaşma)"
+                                value={yeniManuelImalat}
+                                onChange={(e) => setYeniManuelImalat(e.target.value)}
+                                style={ORTAK_INPUT_STIL}
+                              />
+                            ) : (
+                              <select
+                                value={yeniBagliImalatId}
+                                onChange={(e) => setYeniBagliImalatId(e.target.value)}
+                                style={ORTAK_INPUT_STIL}
+                              >
+                                <option value="">— Anlaşmaya bağlı değil —</option>
+                                {aktifImalatListesi.map((im) => {
+                                  const t = imalatAnlasmaTutariGetir(im)
+                                  return (
+                                    <option key={im.id} value={im.id}>
+                                      {im.is_kalemi}{im.firma_kisi ? ` (${im.firma_kisi})` : ''}{t > 0 ? ` — ${paraFormatla(t)} ₺` : ''}
+                                    </option>
+                                  )
+                                })}
+                              </select>
+                            )}
                           </div>
                           <div>
                             <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
-                              👤 {yeniBagliImalatId && yeniMahsupMu ? 'Parayı Fiilen Alan (Örn: Nakliyeci)' : 'Ödenen Kişi / Firma'}
+                              👤 {mahsupAktif && yeniMahsupMu ? 'Parayı Fiilen Alan (Örn: Nakliyeci)' : 'Ödenen Kişi / Firma'}
                             </label>
                             <input
                               type="text"
-                              placeholder={yeniBagliImalatId && yeniMahsupMu ? 'Örn: Ahmet Nakliye' : 'Firma veya kişi adı...'}
+                              placeholder={mahsupAktif && yeniMahsupMu ? 'Örn: Ahmet Nakliye' : 'Firma veya kişi adı...'}
                               value={yeniFiilenOdenen}
                               onChange={(e) => setYeniFiilenOdenen(e.target.value)}
                               style={ORTAK_INPUT_STIL}
@@ -2278,7 +2318,7 @@ export default function Danismanliklar() {
                           </div>
                         </div>
 
-                        {yeniBagliImalatId && (
+                        {(yeniTablodaGizli || mahsupAktif) && (
                           <>
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
                               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#B45309', cursor: 'pointer' }}>
@@ -2305,30 +2345,6 @@ export default function Danismanliklar() {
                             )}
                           </>
                         )}
-
-                        <label style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: 8,
-                          padding: '8px 10px',
-                          borderRadius: 9,
-                          background: yeniTablodaGizli ? '#EFF6FF' : '#FFFFFF',
-                          border: `1px solid ${yeniTablodaGizli ? '#93C5FD' : '#E2E8F0'}`,
-                          cursor: 'pointer'
-                        }}>
-                          <input
-                            type="checkbox"
-                            checked={yeniTablodaGizli}
-                            onChange={(e) => setYeniTablodaGizli(e.target.checked)}
-                            style={{ width: 16, height: 16, marginTop: 1, accentColor: '#2563EB', flexShrink: 0 }}
-                          />
-                          <span style={{ fontSize: 12, color: '#1E293B', lineHeight: 1.4 }}>
-                            <strong>🙈 Müşteri Tablosunda Gizle (Anlaşma Gereği / Dahili Ödeme)</strong>
-                            <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>
-                              {aktifProje.musteri_adi} ile paylaşılan Cari Cetvel, Mutabakat ve %15 hesaba eklenmez; yalnızca Finans Timeline, Muhasebe paylaşımı ve İmalat Anlaşma bakiyesinde görünür.
-                            </span>
-                          </span>
-                        </label>
                       </div>
                     )
                   })()}

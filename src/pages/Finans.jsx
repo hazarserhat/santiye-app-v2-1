@@ -250,6 +250,7 @@ export default function Finans() {
   const [ycBelge, setYcBelge] = useState(null)
   const [ycOdemeKaynagi, setYcOdemeKaynagi] = useState('')
   const [ycBagliImalatId, setYcBagliImalatId] = useState('')
+  const [ycManuelImalat, setYcManuelImalat] = useState('')
   const [ycMahsupMu, setYcMahsupMu] = useState(true)
   const [ycFiilenOdenen, setYcFiilenOdenen] = useState('')
   const [ycTablodaGizli, setYcTablodaGizli] = useState(false)
@@ -955,9 +956,15 @@ export default function Finans() {
 
     const mevcutListe = danismanlikVeri?.cariKayitlar?.[aktifYcProje.id] || []
     const isHarcamaModu = ycKategori === 'resmi_harcama' || ycKategori === 'gayriresmi_harcama'
-    const seciliImalat = isHarcamaModu && ycBagliImalatId
-      ? aktifYcImalatlar.find((im) => im.id === ycBagliImalatId) || null
+    const manuelImalatTemiz = ycTablodaGizli ? ycManuelImalat.trim() : ''
+    const seciliImalat = isHarcamaModu
+      ? (ycTablodaGizli
+        ? (manuelImalatTemiz
+          ? aktifYcImalatlar.find((im) => (im.is_kalemi || '').trim().toLocaleLowerCase('tr-TR') === manuelImalatTemiz.toLocaleLowerCase('tr-TR')) || null
+          : null)
+        : (ycBagliImalatId ? aktifYcImalatlar.find((im) => im.id === ycBagliImalatId) || null : null))
       : null
+    const finalImalatAd = seciliImalat ? seciliImalat.is_kalemi : manuelImalatTemiz
     const yeniKayit = {
       id: `yc-cari-${Date.now()}`,
       sira: mevcutListe.length + 1,
@@ -975,9 +982,9 @@ export default function Finans() {
       belge_url: belgeUrl,
       odeme_kaynagi: isHarcamaModu ? (ycOdemeKaynagi || '') : '',
       bagli_imalat_id: seciliImalat ? seciliImalat.id : '',
-      bagli_imalat_ad: seciliImalat ? seciliImalat.is_kalemi : '',
+      bagli_imalat_ad: finalImalatAd,
       bagli_taseron_ad: seciliImalat ? (seciliImalat.firma_kisi || '') : '',
-      mahsup_taseron_adina: Boolean(seciliImalat && ycMahsupMu),
+      mahsup_taseron_adina: Boolean(isHarcamaModu && finalImalatAd && ycMahsupMu),
       fiilen_odenen_kisi: isHarcamaModu ? ycFiilenOdenen.trim() : '',
       tabloda_gizli: Boolean(isHarcamaModu && ycTablodaGizli),
       kayit_tarihi: new Date().toISOString()
@@ -998,6 +1005,7 @@ export default function Finans() {
     setYcBelge(null)
     setYcOdemeKaynagi('')
     setYcBagliImalatId('')
+    setYcManuelImalat('')
     setYcMahsupMu(true)
     setYcFiilenOdenen('')
     setYcTablodaGizli(false)
@@ -1427,7 +1435,7 @@ export default function Finans() {
   }
 
   const paylasMetniOlustur = (item, linkDahil = true) => {
-    if (item.kaynak === 'danismanlik' && (item.ham?.bagli_imalat_id || item.ham?.mahsup_taseron_adina)) {
+    if (item.kaynak === 'danismanlik' && (item.ham?.bagli_imalat_id || item.ham?.bagli_imalat_ad || item.ham?.mahsup_taseron_adina)) {
       const projeId = item.projeId || aktifYcProje.id
       const projeImalatlar = danismanlikVeri?.imalatKayitlar?.[projeId] || []
       const projeCariler = danismanlikVeri?.cariKayitlar?.[projeId] || []
@@ -1722,7 +1730,7 @@ export default function Finans() {
           const projeImalatlar = danismanlikVeri?.imalatKayitlar?.[proje.id] || []
           const bagliImalat = r.bagli_imalat_id ? projeImalatlar.find((im) => im.id === r.bagli_imalat_id) || null : null
           const imalatOzeti = bagliImalat ? imalatHesapOzeti(bagliImalat, projeKayitlar) : null
-          const mahsupBilgi = (r.bagli_imalat_id || r.mahsup_taseron_adina) ? {
+          const mahsupBilgi = (r.bagli_imalat_id || r.bagli_imalat_ad || r.mahsup_taseron_adina) ? {
             isMahsup: Boolean(r.mahsup_taseron_adina),
             imalatAd: bagliImalat?.is_kalemi || r.bagli_imalat_ad || 'Anlaşmalı İmalat',
             taseronAd: bagliImalat?.firma_kisi || r.bagli_taseron_ad || '',
@@ -2754,28 +2762,58 @@ export default function Finans() {
 
                     {/* TAŞERON ADINA ÖDEME (MAHSUP) / ANLAŞMALI İMALAT BAĞLANTISI */}
                     {(ycKategori === 'resmi_harcama' || ycKategori === 'gayriresmi_harcama') && (() => {
-                      const seciliImalat = aktifYcImalatlar.find((im) => im.id === ycBagliImalatId) || null
+                      const seciliImalat = !ycTablodaGizli
+                        ? aktifYcImalatlar.find((im) => im.id === ycBagliImalatId) || null
+                        : null
                       const seciliOzet = seciliImalat ? imalatHesapOzeti(seciliImalat, aktifYcCariKayitlar) : null
                       const yeniGirilenTutar = Number(temizleTutar(ycTutar)) || 0
                       const tahminiKalan = seciliOzet && seciliOzet.anlasmaTutari > 0
                         ? seciliOzet.kalanBakiye - yeniGirilenTutar
                         : null
+                      const mahsupAktif = ycTablodaGizli ? Boolean(ycManuelImalat.trim()) : Boolean(ycBagliImalatId)
                       return (
-                        <div style={{ background: ycBagliImalatId && ycMahsupMu ? '#FFFBEB' : '#F8FAFC', border: ycBagliImalatId && ycMahsupMu ? '1.5px solid #F59E0B' : '1px solid #E2E8F0', borderRadius: 12, padding: '10px 12px', marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                            <span style={{ fontSize: 12, fontWeight: 800, color: ycBagliImalatId && ycMahsupMu ? '#B45309' : '#334155' }}>
-                              ⚡ Anlaşmalı İmalat / Taşeron Adına Ödeme (Mahsup)
+                        <div style={{ background: (ycTablodaGizli || (mahsupAktif && ycMahsupMu)) ? '#FFFBEB' : '#F8FAFC', border: (ycTablodaGizli || (mahsupAktif && ycMahsupMu)) ? '1.5px solid #F59E0B' : '1px solid #E2E8F0', borderRadius: 12, padding: '10px 12px', marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {/* Müşteri Tablosunda Gösterme Seçeneği (En Üstte) */}
+                          <label style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: 8,
+                            padding: '8px 10px',
+                            borderRadius: 9,
+                            background: ycTablodaGizli ? '#EFF6FF' : '#FFFFFF',
+                            border: `1px solid ${ycTablodaGizli ? '#93C5FD' : '#E2E8F0'}`,
+                            cursor: 'pointer'
+                          }}>
+                            <input
+                              type="checkbox"
+                              checked={ycTablodaGizli}
+                              onChange={(e) => setYcTablodaGizli(e.target.checked)}
+                              style={{ width: 16, height: 16, marginTop: 1, accentColor: '#2563EB', flexShrink: 0 }}
+                            />
+                            <span style={{ fontSize: 12, color: '#1E293B', lineHeight: 1.4 }}>
+                              <strong>🙈 Müşteri Tablosunda Gösterme (Anlaşma Gereği Ödeme)</strong>
+                              <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>
+                                {aktifYcProje.musteri_adi} ile paylaşılan tabloda ve %15 hesapta görünmez; sadece Timeline&apos;da ve Muhasebe paylaşımında görünür.
+                              </span>
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setYcYeniImalatAcik((p) => !p)}
-                              style={{ padding: '4px 9px', borderRadius: 8, border: '1px solid #C7D2FE', background: '#EEF2FF', color: '#4338CA', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
-                            >
-                              {ycYeniImalatAcik ? 'Kapat' : '+ Yeni Anlaşma Ekle'}
-                            </button>
-                          </div>
+                          </label>
 
-                          {ycYeniImalatAcik && (
+                          {!ycTablodaGizli && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                              <span style={{ fontSize: 12, fontWeight: 800, color: mahsupAktif && ycMahsupMu ? '#B45309' : '#334155' }}>
+                                ⚡ Anlaşmalı İmalat / Taşeron Adına Ödeme (Opsiyonel)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setYcYeniImalatAcik((p) => !p)}
+                                style={{ padding: '4px 9px', borderRadius: 8, border: '1px solid #C7D2FE', background: '#EEF2FF', color: '#4338CA', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                {ycYeniImalatAcik ? 'Kapat' : '+ Yeni Anlaşma Ekle'}
+                              </button>
+                            </div>
+                          )}
+
+                          {!ycTablodaGizli && ycYeniImalatAcik && (
                             <div style={{ background: '#FFFFFF', border: '1px solid #C7D2FE', borderRadius: 10, padding: 10, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, alignItems: 'end' }}>
                               <div>
                                 <label style={{ fontSize: 11, fontWeight: 700, color: '#4338CA', display: 'block', marginBottom: 3 }}>İş / İmalat Kalemi *</label>
@@ -2797,35 +2835,43 @@ export default function Finans() {
 
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
                             <div>
-                              <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 3 }}>İlgili İmalat / Anlaşma (Opsiyonel)</label>
-                              <select
-                                value={ycBagliImalatId}
-                                onChange={(e) => {
-                                  const val = e.target.value
-                                  setYcBagliImalatId(val)
-                                  setYcTablodaGizli(Boolean(val))
-                                }}
-                                style={INPUT_STIL}
-                              >
-                                <option value="">— Anlaşmaya bağlı değil (Normal harcama) —</option>
-                                {aktifYcImalatlar.map((im) => {
-                                  const t = imalatAnlasmaTutariGetir(im)
-                                  return (
-                                    <option key={im.id} value={im.id}>
-                                      🔨 {im.is_kalemi}{im.firma_kisi ? ` (${im.firma_kisi})` : ''}{t > 0 ? ` — ${paraFormatla(t)} ₺` : ''}
-                                    </option>
-                                  )
-                                })}
-                              </select>
+                              <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 3 }}>
+                                {ycTablodaGizli ? '🔨 İlgili İmalat / Neye Ait (Manuel Yazın)' : 'İlgili İmalat / Anlaşma (Opsiyonel)'}
+                              </label>
+                              {ycTablodaGizli ? (
+                                <input
+                                  type="text"
+                                  placeholder="Örn: Çatı İşleri (Ahmet Usta — 1.350.000 ₺ anlaşma)"
+                                  value={ycManuelImalat}
+                                  onChange={(e) => setYcManuelImalat(e.target.value)}
+                                  style={INPUT_STIL}
+                                />
+                              ) : (
+                                <select
+                                  value={ycBagliImalatId}
+                                  onChange={(e) => setYcBagliImalatId(e.target.value)}
+                                  style={INPUT_STIL}
+                                >
+                                  <option value="">— Anlaşmaya bağlı değil (Normal harcama) —</option>
+                                  {aktifYcImalatlar.map((im) => {
+                                    const t = imalatAnlasmaTutariGetir(im)
+                                    return (
+                                      <option key={im.id} value={im.id}>
+                                        🔨 {im.is_kalemi}{im.firma_kisi ? ` (${im.firma_kisi})` : ''}{t > 0 ? ` — ${paraFormatla(t)} ₺` : ''}
+                                      </option>
+                                    )
+                                  })}
+                                </select>
+                              )}
                             </div>
 
                             <div>
                               <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 3 }}>
-                                {ycBagliImalatId && ycMahsupMu ? 'Parayı Fiilen Alan (Örn: Nakliyeci)' : 'Ödenen Kişi / Firma (Opsiyonel)'}
+                                {mahsupAktif && ycMahsupMu ? 'Parayı Fiilen Alan (Örn: Nakliyeci)' : 'Ödenen Kişi / Firma (Opsiyonel)'}
                               </label>
                               <input
                                 type="text"
-                                placeholder={ycBagliImalatId && ycMahsupMu ? 'Örn: Mehmet Nakliye' : 'Örn: Firma veya usta adı...'}
+                                placeholder={mahsupAktif && ycMahsupMu ? 'Örn: Mehmet Nakliye' : 'Örn: Firma veya usta adı...'}
                                 value={ycFiilenOdenen}
                                 onChange={(e) => setYcFiilenOdenen(e.target.value)}
                                 style={INPUT_STIL}
@@ -2833,7 +2879,7 @@ export default function Finans() {
                             </div>
                           </div>
 
-                          {ycBagliImalatId && (
+                          {(ycTablodaGizli || mahsupAktif) && (
                             <>
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingTop: 2 }}>
                                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#B45309', cursor: 'pointer' }}>
@@ -2861,30 +2907,6 @@ export default function Finans() {
                               )}
                             </>
                           )}
-
-                          <label style={{
-                            display: 'flex',
-                            alignItems: 'flex-start',
-                            gap: 8,
-                            padding: '8px 10px',
-                            borderRadius: 9,
-                            background: ycTablodaGizli ? '#EFF6FF' : '#FFFFFF',
-                            border: `1px solid ${ycTablodaGizli ? '#93C5FD' : '#E2E8F0'}`,
-                            cursor: 'pointer'
-                          }}>
-                            <input
-                              type="checkbox"
-                              checked={ycTablodaGizli}
-                              onChange={(e) => setYcTablodaGizli(e.target.checked)}
-                              style={{ width: 16, height: 16, marginTop: 1, accentColor: '#2563EB', flexShrink: 0 }}
-                            />
-                            <span style={{ fontSize: 12, color: '#1E293B', lineHeight: 1.4 }}>
-                              <strong>🙈 Müşteri Tablosunda Gizle (Anlaşma Gereği Ödeme)</strong>
-                              <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>
-                                {aktifYcProje.musteri_adi} ile paylaşılan tabloda ve %15 hesapta görünmez; sadece Timeline&apos;da, Muhasebe paylaşımında ve İmalat Anlaşma bakiyesinde takip edilir.
-                              </span>
-                            </span>
-                          </label>
                         </div>
                       )
                     })()}
