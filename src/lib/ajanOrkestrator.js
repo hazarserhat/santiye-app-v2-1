@@ -190,13 +190,14 @@ function ajanKonfigNormalize(ham) {
 
   const eskiVersiyonMu = !ham.konfigVersiyon || Number(ham.konfigVersiyon) < AJAN_KONFIG_VERSIYON
 
-  const orkestrator = eskiVersiyonMu
-    ? { ...VARSAYILAN_ORKESTRATOR, id: 'orkestrator' }
-    : {
-        ...VARSAYILAN_ORKESTRATOR,
-        ...(ham.orkestrator || {}),
-        id: 'orkestrator',
-      }
+  // Kullanıcı tarafından düzenlenmiş prompt ve kuralları ASLA ezme; sadece eksik alanları doldur
+  const orkestrator = {
+    ...VARSAYILAN_ORKESTRATOR,
+    ...(ham.orkestrator || {}),
+    id: 'orkestrator',
+    sistemPrompt: ham.orkestrator?.sistemPrompt || VARSAYILAN_ORKESTRATOR.sistemPrompt,
+    isKurallari: ham.orkestrator?.isKurallari ?? VARSAYILAN_ORKESTRATOR.isKurallari,
+  }
 
   let uzmanlar = Array.isArray(ham.uzmanlar) && ham.uzmanlar.length > 0
     ? ham.uzmanlar.map((u) => ({
@@ -212,7 +213,7 @@ function ajanKonfigNormalize(ham) {
       }))
     : [...VARSAYILAN_UZMAN_AJANLAR]
 
-  // v1 -> v2 geçişi: yerleşik ajanların yeni modül ve kurallarını yükselt, kullanıcının eklediği özel ajanları koru
+  // Versiyon geçişinde mevcut ajanların kullanıcı promptlarını KORU; sadece eksik yeni modülleri ve yeni yerleşik ajanları ekle
   if (eskiVersiyonMu) {
     const yerlesikHarita = new Map(VARSAYILAN_UZMAN_AJANLAR.map((v) => [v.id, v]))
     const mevcutIdler = new Set(uzmanlar.map((u) => u.id))
@@ -220,9 +221,12 @@ function ajanKonfigNormalize(ham) {
     uzmanlar = uzmanlar.map((u) => {
       const guncelYerlesik = yerlesikHarita.get(u.id)
       if (!guncelYerlesik) return u
+      const birlesikModuller = Array.from(
+        new Set([...(u.sorumluModuller || []), ...(guncelYerlesik.sorumluModuller || [])])
+      )
       return {
-        ...guncelYerlesik,
-        aktif: u.aktif !== false,
+        ...u,
+        sorumluModuller: birlesikModuller,
       }
     })
 
