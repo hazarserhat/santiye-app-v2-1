@@ -188,12 +188,14 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
   // Temel bağlam (her zaman hızlı & eksiksiz referans listeleri)
   let temel = tazeMi ? baglamCache.temel : null
   if (!temel) {
-    const [taseronRes, odemeRes, katRes, bankaRes, kalemRes, binaRes, ybRes, malikRes, danismanlikVeri] = await Promise.all([
+    const [taseronRes, odemeRes, katRes, bankaRes, kalemRes, anlasmaRes, anlasmaSantRes, binaRes, ybRes, malikRes, danismanlikVeri] = await Promise.all([
       supabase.from('taseronlar').select('ad, firma, telefon').order('ad').limit(180),
       supabase.from('odeme_yontemleri').select('ad').order('ad'),
       supabase.from('masraf_kategorileri').select('ad').order('ad'),
       supabase.from('cek_bankalari').select('ad').order('ad'),
-      supabase.from('planlama_kalemleri').select('ad').order('sira'),
+      supabase.from('planlama_kalemleri').select('id, ad').order('sira'),
+      supabase.from('planlama_anlasmalar').select('id, kalem_id, tedarikci, tutar, para_birimi, fiyat_tipi, detay'),
+      supabase.from('planlama_anlasma_santiyeler').select('anlasma_id, santiye_id'),
       supabase.from('sistem_ayarlari').select('deger').eq('anahtar', KEY_BINA_NO).maybeSingle(),
       supabase.from('yarisi_bizden_odemeleri').select('santiye_id, asama1_odendi, asama2_odendi, asama3_odendi, asama4_odendi'),
       supabase.from('malikler').select('ad_soyad, santiye_id').order('ad_soyad').limit(180),
@@ -204,6 +206,24 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
     if (binaRes.data?.deger) {
       try { binaMap = JSON.parse(binaRes.data.deger) || {} } catch { /* ignore */ }
     }
+
+    const kalemMap = {}
+    ;(kalemRes.data || []).forEach((k) => { kalemMap[k.id] = k.ad })
+    const anlasmaSantiyeMap = {}
+    ;(anlasmaSantRes.data || []).forEach((row) => {
+      if (!anlasmaSantiyeMap[row.anlasma_id]) anlasmaSantiyeMap[row.anlasma_id] = []
+      const sAd = santiyeMap[row.santiye_id]
+      if (sAd) anlasmaSantiyeMap[row.anlasma_id].push(sAd)
+    })
+    const mevcutAnlasmalar = (anlasmaRes.data || []).map((a) => ({
+      kalem: kalemMap[a.kalem_id] || 'Bilinmiyor',
+      santiyeler: anlasmaSantiyeMap[a.id] || [],
+      tedarikci: a.tedarikci || '',
+      tutar: a.tutar || '',
+      paraBirimi: a.para_birimi || 'TL',
+      fiyatTipi: a.fiyat_tipi || 'Toplam Fiyat',
+      detay: String(a.detay || '').slice(0, 180),
+    }))
 
     const ybHarita = {}
     ;(ybRes.data || []).forEach((row) => { ybHarita[row.santiye_id] = row })
@@ -234,6 +254,7 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
       masrafKategorileri: (katRes.data || []).map((k) => k.ad),
       cekBankalari: (bankaRes.data || []).map((b) => b.ad),
       planlamaKalemleri: (kalemRes.data || []).map((k) => k.ad),
+      mevcutAnlasmalar,
       danismanlikProjeleri: (danismanlikVeri?.projeler || []).map((p) => `${p.ad} (Müşteri: ${p.musteri_adi})`),
       yarisiBizdenDurumu,
       malikler: (malikRes.data || []).map((m) => `${santiyeMap[m.santiye_id] || 'Genel'}: ${m.ad_soyad}`),
@@ -255,6 +276,7 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
       masrafKategorileri: temel.masrafKategorileri,
       cekBankalari: temel.cekBankalari,
       planlamaKalemleri: temel.planlamaKalemleri,
+      mevcutAnlasmalar: temel.mevcutAnlasmalar,
       danismanlikProjeleri: temel.danismanlikProjeleri,
       yarisiBizdenDurumu: temel.yarisiBizdenDurumu,
       malikler: temel.malikler.slice(0, 120),
@@ -336,7 +358,7 @@ const MODUL_SEMA_ACIKLAMA = {
   planlanan_odeme: '- "planlanan_odeme": { baslik (ör: "Ahmet Yılmaz Aylık Bekçi Maaşı"), kisi (personel veya firma adı), gorevUnvan (ör: "Bekçi","Şantiye Şefi" veya ""), tutar (sayı), santiyeAd (""), kategori (masrafKategorileri listesinden veya ""), siklik ("aylik"|"haftalik"|"bir_kez"), odemeGunu (ayın günü 1-31 veya ""), vadeTarihi (YYYY-MM-DD ilk ödeme tarihi), iseBaslamaTarihi (YYYY-MM-DD veya ""), aylikMaasMi (true/false — maaşlı çalışansa true yap ki Muhasebe → Çalışanlar Maaş sekmesine de kaydedilsin), notMetni }',
   odeme_vaadi: '- "odeme_vaadi": { kisi (kime ödeme sözü verildi), tutar (sayı), vadeTarihi (YYYY-MM-DD söz verilen tarih), santiyeAd (emin değilsen ""), notMetni }',
   danismanlik: '- "danismanlik": { projeAd (danismanlikProjeleri listesinden veya ""), islemTuru ("resmi_harcama"|"gayriresmi_harcama"|"tahsilat_resmi"|"tahsilat_gayriresmi"), tutar (sayı veya ""), tarih (YYYY-MM-DD), evrakNo (""), aciklama, kisi (ödemenin yapıldığı cari veya ""), odemeKaynagi (belirtilmediyse ""), tablodaGizli (true/false), mahsupTaseronAdina (true/false), ucuncuKisiBilgi (taşeron adına başkasına ödendiyse bilgi veya ""), bagliImalatAd (ilgili imalat kalemi veya ""), notMetni }',
-  anlasma_planlama: '- "anlasma_planlama": { santiyeAd, kalemAd (ör: "İç Kapı","Mutfak Dolabı","Bina Kapısı"), tedarikci, tutar (sayı), paraBirimi ("TL"|"USD"|"EUR"), fiyatTipi ("Toplam Fiyat"|"Birim Fiyat"), nakliyeDurumu ("Dahil"|"Hariç"|detay), kdvDurumu ("Dahil"|"Hariç"|detay), odemeSekli (peşin/çek/vade vb.), detay (nakliye, KDV, ödeme şekli ve tüm teknik şartlar) }',
+  anlasma_planlama: '- "anlasma_planlama": { santiyeAd (tek veya virgülle ayrılmış çoklu şantiye), kalemAd (planlamaKalemleri listesinden veya yeni kalem adı, ör: "Mutfak","Kapı","Dış Kapı"), tedarikci, tutar (sadece bu kalemin tutarı), paraBirimi ("TL"|"USD"|"EUR"), fiyatTipi ("Toplam Fiyat"|"Birim Fiyat"), nakliyeDurumu ("Dahil"|"Hariç"|detay), kdvDurumu ("Dahil"|"Hariç"|detay), montajDurumu ("Dahil"|"Hariç"|detay), odemeSekli (peşin/çek/vade/ön ödeme bilgisi), terminSuresi (teslim süresi), mevcutGuncelle (true/false — mevcut anlaşmanın üzerine yazmak için kullanıcı onay verdiyse true), detay (sadece bu kalemle alakalı şartlar, birim, marka, ön ödeme notları) }',
   mal_siparis: '- "mal_siparis": { malzeme (ne sipariş edildi), tedarikci (kimden), santiyeAd (hangi şantiye veya ""), neIcin (ne için / hangi imalat), siparisTarihi (YYYY-MM-DD), teslimTarihi (YYYY-MM-DD veya ""), tutar (sayı veya ""), odemeSekli (""), notMetni }',
   makine: '- "makine": { makineTuru (ör: "JCB","Vinç","Ekskavatör"), santiyeAd, calismaSaati (sayı), fiyatDurumu ("belirtilmedi"|"saatlik"|"nihai_toplam"), ilkSaatFiyati (saatlikse sayı, değilse ""), sonrakiSaatFiyati (saatlikse sayı, değilse ""), toplamTutar (fiyat belirtilmediyse 0, saatlikse hesaplanan toplam, nihai ise anlaşılan toplam), cariAdi (""), tarih (YYYY-MM-DD), aciklama (fiyat yoksa mutlaka "Fiyat belirtilmedi" yaz) }',
   rehber: '- "rehber": { ad, firma, telefon, hizmetAlani, adres, santiyeAd, notMetni }',
@@ -777,6 +799,28 @@ function santiyeBul(santiyeler, ad) {
     santiyeler.find((s) => normTr(s.ad).includes(hedef) || hedef.includes(normTr(s.ad))) ||
     null
   )
+}
+
+function santiyeleriBul(santiyeler, metin) {
+  if (!metin) return []
+  const parcalar = String(metin)
+    .split(/[,;\n/]+|\s+ve\s+/i)
+    .map((x) => x.trim())
+    .filter(Boolean)
+  const bulunanlar = []
+  const idSet = new Set()
+  for (const p of parcalar) {
+    const s = santiyeBul(santiyeler, p)
+    if (s && !idSet.has(s.id)) {
+      idSet.add(s.id)
+      bulunanlar.push(s)
+    }
+  }
+  if (bulunanlar.length === 0) {
+    const tek = santiyeBul(santiyeler, metin)
+    if (tek) bulunanlar.push(tek)
+  }
+  return bulunanlar
 }
 
 async function cariBulVeyaOlustur(isim, kategoriVarsayilan = 'Taşeronlar') {
@@ -1223,12 +1267,17 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
     }
   }
 
-  // 6) ANLAŞMA & PLANLAMA
+  // 6) ANLAŞMA & PLANLAMA (ÇOKLU ŞANTİYE + MEVCUT ANLAŞMA ÇAKIŞMA KORUMASI)
   if (hedef === 'anlasma_planlama') {
     const kalemAd = String(v.kalemAd || '').trim()
     const tedarikci = String(v.tedarikci || '').trim()
     if (!kalemAd || !tedarikci) {
       throw new Error('Anlaşma & Planlama için İmalat Kalemi ve Tedarikçi zorunludur; lütfen doldurup onaylayın.')
+    }
+
+    const hedefSantiyeler = santiyeleriBul(santiyeler, v.santiyeAd)
+    if (hedefSantiyeler.length === 0) {
+      throw new Error('Lütfen en az bir geçerli şantiye adı seçin/yazın.')
     }
 
     // Kalemi bul veya oluştur
@@ -1239,9 +1288,7 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
     if (kErr) throw kErr
 
     const kalemHedef = normTr(kalemAd)
-    let seciliKalem =
-      (mevcutKalemler || []).find((k) => normTr(k.ad) === kalemHedef) ||
-      (mevcutKalemler || []).find((k) => normTr(k.ad).includes(kalemHedef) || kalemHedef.includes(normTr(k.ad)))
+    let seciliKalem = (mevcutKalemler || []).find((k) => normTr(k.ad) === kalemHedef)
 
     if (!seciliKalem) {
       const maxSira = (mevcutKalemler || []).reduce((mx, k) => Math.max(mx, Number(k.sira) || 0), 0)
@@ -1254,7 +1301,37 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       seciliKalem = yeniKalem
     }
 
-    // Nakliye, KDV, Ödeme Şekli bilgilerini açıklamaya eksiksiz işle
+    // Mevcut anlaşma çakışma kontrolü (onaysız üzerine yazma yasağı!)
+    const { data: kalemAnlasmalari } = await supabase
+      .from('planlama_anlasmalar')
+      .select('*')
+      .eq('kalem_id', seciliKalem.id)
+    const kalemAnlasmaIdler = (kalemAnlasmalari || []).map((a) => a.id)
+    let cakisanAnlasma = null
+    let cakisanSantiyeAd = ''
+    if (kalemAnlasmaIdler.length > 0) {
+      const { data: iliskiler } = await supabase
+        .from('planlama_anlasma_santiyeler')
+        .select('*')
+        .in('anlasma_id', kalemAnlasmaIdler)
+      for (const hs of hedefSantiyeler) {
+        const eslesenIliski = (iliskiler || []).find((il) => il.santiye_id === hs.id)
+        if (eslesenIliski) {
+          cakisanAnlasma = (kalemAnlasmalari || []).find((a) => a.id === eslesenIliski.anlasma_id)
+          cakisanSantiyeAd = hs.ad
+          break
+        }
+      }
+    }
+
+    const guncelleOnayli = boolOku(v.mevcutGuncelle)
+    if (cakisanAnlasma && !guncelleOnayli) {
+      throw new Error(
+        `⚠️ ${cakisanSantiyeAd} şantiyesinde "${seciliKalem.ad}" kalemi için zaten "${cakisanAnlasma.tedarikci}" anlaşması kayıtlı! Üzerine yazmak için karttaki "Mevcut Anlaşmayı Güncelle" kutucuğunu işaretleyip tekrar onaylayın.`
+      )
+    }
+
+    // Nakliye, KDV, Montaj, Ödeme Şekli ve Termin bilgilerini açıklamaya eksiksiz işle
     const sartSatirlari = []
     const hamDetay = String(v.detay || '').trim()
     const hamNorm = normTr(hamDetay)
@@ -1264,8 +1341,14 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
     if (v.kdvDurumu && !hamNorm.includes('kdv')) {
       sartSatirlari.push(`KDV: ${v.kdvDurumu}`)
     }
+    if (v.montajDurumu && !hamNorm.includes('montaj')) {
+      sartSatirlari.push(`Montaj: ${v.montajDurumu}`)
+    }
     if (v.odemeSekli && !hamNorm.includes('odeme')) {
       sartSatirlari.push(`Ödeme Şekli: ${v.odemeSekli}`)
+    }
+    if (v.terminSuresi && !hamNorm.includes('termin') && !hamNorm.includes('teslim')) {
+      sartSatirlari.push(`Termin / Teslim: ${v.terminSuresi}`)
     }
     const finalDetay = [...sartSatirlari, hamDetay].filter(Boolean).join('\n')
 
@@ -1277,38 +1360,70 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       ? String(sayiOku(v.tutar) || v.tutar)
       : ''
 
-    const { data: yeniAnlasma, error: anErr } = await supabase
-      .from('planlama_anlasmalar')
-      .insert({
-        kalem_id: seciliKalem.id,
-        tedarikci,
-        tutar: tutarStr,
-        para_birimi: paraBirimi,
-        fiyat_tipi: fiyatTipi,
-        detay: finalDetay,
-        olusturan: profile?.id || null,
-      })
-      .select()
-      .single()
-    if (anErr) throw anErr
+    let hedefAnlasmaId = null
+    if (cakisanAnlasma && guncelleOnayli) {
+      const { error: updErr } = await supabase
+        .from('planlama_anlasmalar')
+        .update({
+          tedarikci,
+          tutar: tutarStr,
+          para_birimi: paraBirimi,
+          fiyat_tipi: fiyatTipi,
+          detay: finalDetay,
+        })
+        .eq('id', cakisanAnlasma.id)
+      if (updErr) throw updErr
+      hedefAnlasmaId = cakisanAnlasma.id
 
-    if (santiye?.id && yeniAnlasma?.id) {
-      await supabase.from('planlama_anlasma_santiyeler').insert({
-        anlasma_id: yeniAnlasma.id,
-        santiye_id: santiye.id,
-      })
+      const { data: mevcutBaglar } = await supabase
+        .from('planlama_anlasma_santiyeler')
+        .select('santiye_id')
+        .eq('anlasma_id', hedefAnlasmaId)
+      const mevcutSIdSet = new Set((mevcutBaglar || []).map((x) => x.santiye_id))
+      const yeniBaglar = hedefSantiyeler
+        .filter((s) => !mevcutSIdSet.has(s.id))
+        .map((s) => ({ anlasma_id: hedefAnlasmaId, santiye_id: s.id }))
+      if (yeniBaglar.length > 0) {
+        await supabase.from('planlama_anlasma_santiyeler').insert(yeniBaglar)
+      }
+    } else {
+      const { data: yeniAnlasma, error: anErr } = await supabase
+        .from('planlama_anlasmalar')
+        .insert({
+          kalem_id: seciliKalem.id,
+          tedarikci,
+          tutar: tutarStr,
+          para_birimi: paraBirimi,
+          fiyat_tipi: fiyatTipi,
+          detay: finalDetay,
+          olusturan: profile?.id || null,
+        })
+        .select()
+        .single()
+      if (anErr) throw anErr
+      hedefAnlasmaId = yeniAnlasma?.id
+
+      if (hedefAnlasmaId) {
+        await supabase.from('planlama_anlasma_santiyeler').insert(
+          hedefSantiyeler.map((s) => ({ anlasma_id: hedefAnlasmaId, santiye_id: s.id }))
+        )
+      }
     }
 
-    if (kayit.belgeUrl && yeniAnlasma?.id) {
+    if (kayit.belgeUrl && hedefAnlasmaId) {
       await supabase.from('planlama_dosyalari').insert({
-        anlasma_id: yeniAnlasma.id,
+        anlasma_id: hedefAnlasmaId,
         url: kayit.belgeUrl,
       })
     }
 
+    // Önbelleği sıfırla ki yeni eklenen kalem ve anlaşma anında sonraki sohbetlerde görünsün
+    baglamCache.zaman = 0
+
+    const santiyeMetni = hedefSantiyeler.map((s) => s.ad).join(', ')
     return {
-      mesaj: `Anlaşma & Planlama → "${seciliKalem.ad}" (${tedarikci}) kaydedildi${kayit.belgeUrl ? ' + görsel eklendi' : ''}`,
-      kayitId: yeniAnlasma?.id,
+      mesaj: `Anlaşma & Planlama → "${seciliKalem.ad}" (${tedarikci} • ${santiyeMetni}) ${cakisanAnlasma ? 'güncellendi' : 'kaydedildi'}${kayit.belgeUrl ? ' + görsel eklendi' : ''}`,
+      kayitId: hedefAnlasmaId,
     }
   }
 

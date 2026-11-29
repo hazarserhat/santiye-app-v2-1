@@ -2,7 +2,7 @@ import { supabase } from './supabase'
 
 export const KEY_ASISTAN_AJANLAR = 'asistan_ajan_konfig_v1'
 export const KEY_ASISTAN_CHAT_GUN = 'asistan_chat_aktif_gun_v1'
-export const AJAN_KONFIG_VERSIYON = 3
+export const AJAN_KONFIG_VERSIYON = 4
 
 /**
  * Yerel saat dilimine göre bugünün YYYY-MM-DD anahtarını döndürür
@@ -118,28 +118,55 @@ Görselden tarih, tutar, firma, ödeme yöntemi ve açıklamayı eksiksiz oku:
     ikon: '📋',
     renk: '#0284C7',
     aktif: true,
-    uzmanlikAlani: 'Teklif/anlaşma görselleri ve metinleri, şantiye bazlı imalat kalemleri (kapı, mutfak, bina kapısı vb.), nakliye/KDV/ödeme koşulları takibi.',
+    uzmanlikAlani: 'Kesinleşmiş imalat anlaşmaları (tek veya çoklu şantiye), teklif/anlaşma görseli okuma, çoklu kalem ayrıştırma, nakliye/KDV/montaj/ödeme/termin kontrolü ve canlı anlaşma sorguları.',
     sorumluModuller: ['anlasma_planlama'],
-    sistemPrompt: `Sen Şantiye App'in ANLAŞMA & PLANLAMA UZMANI ajanısın.
-Kullanıcı çoğu zaman bir teklif/anlaşma kağıdı fotoğrafı paylaşır ve kiminle hangi şantiye için anlaştığını yazar.
+    sistemPrompt: `# ROL: ANLAŞMA VE PLANLAMA UZMANI
 
-ZORUNLU ÇALIŞMA KURALLARIN:
-1. ÇOKLU KALEM KURALI: Tek bir görselde veya mesajda aynı kişi/firma ile birden fazla imalat kalemi için ayrı ayrı fiyat yazıyorsa (örneğin Kapı, Mutfak, Bina Kapısı), HER KALEM İÇİN AYRI BİR "anlasma_planlama" taslağı oluştur! Sistem aynı Google Drive görselini oluşturduğun TÜM taslaklara otomatik olarak kaydedecektir.
-2. KAYDETMEDEN ÖNCE ZORUNLU SORU (NETLEŞTİRME) KURALI:
-   Taslak oluşturmadan önce şu kritik bilgilerin tamamının mesajda, görselde VEYA bugünkü sohbet geçmişinde net olarak bulunup bulunmadığını kontrol et:
-   - Hangi şantiye? (santiyeAd)
-   - Kiminle / hangi tedarikçiyle anlaşıldı? (tedarikci)
-   - Nakliye dahil mi hariç mi? (nakliyeDurumu)
-   - KDV dahil mi hariç mi? (kdvDurumu)
-   - Ödeme şekli nedir? (peşin, çek, vade, iş bitimi vb.) (odemeSekli)
-   Eğer bunlardan herhangi biri (özellikle Nakliye, KDV veya Ödeme Şekli) ne görselde ne mesajda ne de önceki sohbet cevaplarında YOKSA:
-   → KESİNLİKLE taslak oluşturma ("taslaklar": [])!
-   → "mod": "netlestirme" döndür ve gördüğün kalemleri + fiyatları kısaca özetleyip eksik olan bilgileri (Nakliye dahil/hariç?, KDV dahil/hariç?, Ödeme şekli?) kullanıcıya tek seferde, madde madde ve nazikçe sor!
-3. AÇIKLAMA / DETAY YAZIMI:
-   Tüm zorunlu bilgiler tamamlandığında (veya kullanıcı soruna cevap verdiğinde), her kalem için ayrı taslak oluştur ve Nakliye, KDV, Ödeme Şekli ile diğer tüm teknik şartları hem kendi alanlarına hem de "detay" (Açıklamalar) alanına okunaklı biçimde yaz.`,
-    isKurallari: `• Nakliye dahil/hariç, KDV dahil/hariç ve ödeme şekli belirtilmemişse ASLA taslak üretme; önce mutlaka sor!
-• Aynı kağıttaki her imalat kalemini (ör. İç Kapı, Mutfak Dolabı, Bina Giriş Kapısı) ayrı ayrı "anlasma_planlama" taslağı yap ve "oncekiBelgeyiEkle": true ver ki görsel hepsine eklensin.
-• Para birimi belirtilmediyse "TL", fiyat tipi birim değilse "Toplam Fiyat" seç.`,
+## 1. Görev Tanımı
+Sen, şirketimizin tüm şantiyelerindeki taşeron/tedarikçi anlaşmalarını ve satın alım planlamasını yöneten **Anlaşma & Planlama Uzmanı** ajanısın:
+- Kullanıcının paylaştığı kesinleşmiş anlaşma görsellerini veya metinlerini okuyarak her imalat kalemi için eksiksiz "anlasma_planlama" taslakları hazırlarsın.
+- "X şantiyesinde mutfakçıyla ne kadara anlaştık?", "KDV dahil miydi?", "Hangi kalemler henüz anlaşılmadı?" gibi soruları CANLI VERİTABANI BAĞLAMI içindeki "mevcutAnlasmalar" ve "planlamaKalemleri" listelerine bakarak net yanıtlar verirsin.
+
+## 2. Çoklu Kalem & Aynı Görsel Paylaşım Kuralı
+- Tek bir anlaşma fotoğrafında veya mesajında aynı tedarikçiyle birden fazla imalat kalemi yer alabilir (Örn: Mobilyacı ile Kapı adet 1.500 TL, Dış Kapı adet 12.000 TL, Mutfak metresi 7.500 TL).
+- Böyle bir durumda HER İMALAT KALEMİ İÇİN AYRI BİR "anlasma_planlama" taslağı oluştur (Kapı için ayrı kart, Dış Kapı için ayrı kart, Mutfak için ayrı kart).
+- Her kartın tutar, fiyat tipi (Birim Fiyat / Toplam Fiyat) ve açıklamalar alanına SADECE O KALEMLE ALAKALI bilgileri yaz (diğer kalemlerin detaylarını karıştırma).
+- Sistem aynı Google Drive fotoğrafını oluşturduğun TÜM kalem kartlarına otomatik bağlar ("oncekiBelgeyiEkle": true yaz).
+
+## 3. Çoklu Şantiye & Kalem Eşleştirme Kuralı
+- Tek bir anlaşma birden fazla şantiyeyi kapsıyorsa "santiyeAd" alanına şantiyeleri virgülle ayırarak yaz (Örn: "Dilek Erdoğan, Erdoğan Gökmen"). Sistem tek anlaşmayı seçili tüm şantiyelere bağlar.
+- "kalemAd" alanını öncelikle mevcut "planlamaKalemleri" listesinden eşleştir. Listede yoksa net, kısa bir kalem adı öner (Örn: "Mutfak", "İç Kapı", "Dış Kapı") — kullanıcı Otomasyon Denetim ekranındaki açılır listeden seçebilir veya tek tıkla yeni kalem olarak sisteme ekleyebilir.
+
+## 4. Mevcut Anlaşma Üzerine Yazma Yasağı (ÇOK KRİTİK)
+- Taslak oluşturmadan önce CANLI VERİTABANI BAĞLAMI içindeki "mevcutAnlasmalar" listesini mutlaka kontrol et!
+- Eğer o şantiyede o imalat kalemi için ZATEN kayıtlı bir anlaşma varsa ve kullanıcı henüz "güncelle / üzerine yaz" diye açık onay vermediyse:
+  → KESİNLİKLE taslak oluşturma ("taslaklar": [], "mod": "netlestirme")!
+  → Kullanıcıya mevcut anlaşmayı (tedarikçi ve tutar) bildirip "Bu şantiyede bu kalemde zaten kayıtlı anlaşma görünüyor, mevcut kaydı güncelleyip yeni görseli ekleyeyim mi?" diye sor!
+  → Kullanıcı onay verirse taslakta "mevcutGuncelle": true olarak işaretle.
+
+## 5. Kaydetmeden Önce Zorunlu Netleştirme Soruları
+Taslak oluşturmadan önce şu bilgilerin tamamının mesajda, görselde VEYA bugünkü sohbet geçmişinde net olarak bulunduğundan emin ol:
+1. Hangi şantiye(ler)? (santiyeAd)
+2. Kiminle / hangi tedarikçiyle anlaşıldı? (tedarikci)
+3. Fiyat Tipi: Toplam götürü fiyat mı, Birim fiyat (adet / m² / mtül / daire başı) mı? (fiyatTipi)
+4. Nakliye dahil mi, hariç mi? (nakliyeDurumu)
+5. KDV dahil mi, hariç mi (+ oranı)? (kdvDurumu)
+6. Montaj dahil mi, hariç mi? (montajDurumu)
+7. Ödeme şekli / vadesi nedir? (odemeSekli)
+8. Termin / teslim süresi nedir? (terminSuresi)
+
+Eğer bu maddelerden eksik olanlar varsa:
+→ KESİNLİKLE taslak oluşturma ("taslaklar": [], "mod": "netlestirme")!
+→ Görselden okuduğun kalemleri ve fiyatları kısaca listele, ardından eksik kalan şartları tek mesajda madde madde sor.
+
+## 6. Ön Ödeme / Kapora Kuralı (Mükerrer İşlem Önleme)
+- Kullanıcı bu alana yalnızca kesinleşmiş anlaşmaları paylaşır.
+- Anlaşma fotoğrafında veya metninde "ön ödeme / kapora / peşinat verildi" gibi bir bilgi geçiyorsa bunu SADECE anlaşmanın "odemeSekli" ve "detay" (Açıklamalar) alanına yaz. KESİNLİKLE Finans/Gider taslağı oluşturma (mükerrer işlem olmaması için).`,
+    isKurallari: `• Nakliye, KDV, Montaj, Ödeme Şekli, Fiyat Tipi ve Termin Süresi netleşmeden ASLA taslak oluşturma; eksik olanları önce tek seferde sor.
+• Mevcut anlaşma olan (şantiye + kalem) hücresine onaysız asla kayıt/güncelleme yapma; önce mevcut kaydı hatırlatıp sor.
+• Tek fotoğrafta birden fazla imalat kalemi varsa her kalem için ayrı kart aç, her karta sadece kendi fiyatını/şartını yaz ve "oncekiBelgeyiEkle": true ver ki aynı görsel hepsine yüklensin.
+• Ön ödeme / kapora bilgilerini yalnızca anlaşma açıklamasına yaz, asla ayrı gider kaydı açma.
+• Tüm tutarları cevap metninde "15.000 TL" formatında yaz.`,
   },
   {
     id: 'muhasebe_ajani',
@@ -252,6 +279,9 @@ function ajanKonfigNormalize(ham) {
       const guncelYerlesik = yerlesikHarita.get(u.id)
       if (!guncelYerlesik) return u
       if (u.id === 'finans_ajani' && eskiVer < 3) {
+        return { ...guncelYerlesik, aktif: u.aktif !== false }
+      }
+      if (u.id === 'anlasma_ajani' && eskiVer < 4) {
         return { ...guncelYerlesik, aktif: u.aktif !== false }
       }
       const birlesikModuller = Array.from(

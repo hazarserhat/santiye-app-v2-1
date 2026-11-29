@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { supabase } from '../lib/supabase'
 import { useSite } from '../context/SiteContext'
 import { useAuth } from '../context/AuthContext'
 import { uploadToGoogleDrive, getGoogleDriveInlineImageUrl, getGoogleDriveViewUrl } from '../lib/googleDrive'
@@ -45,6 +46,7 @@ const BOOLEAN_ALANLAR = new Set([
   'tablodaGizli',
   'mahsupTaseronAdina',
   'aylikMaasMi',
+  'mevcutGuncelle',
 ])
 
 const ALAN_ETIKETLERI = {
@@ -88,7 +90,10 @@ const ALAN_ETIKETLERI = {
   fiyatTipi: 'Fiyat Tipi',
   nakliyeDurumu: 'Nakliye Durumu',
   kdvDurumu: 'KDV Durumu',
-  odemeSekli: 'Ödeme Şekli',
+  montajDurumu: 'Montaj Durumu',
+  odemeSekli: 'Ödeme Şekli / Vade',
+  terminSuresi: 'Termin / Teslim Süresi',
+  mevcutGuncelle: 'Mevcut Anlaşmayı Güncelle (Üzerine Yaz)',
   detay: 'Açıklamalar / Teknik Şartlar',
   fiyatDurumu: 'Fiyat Modu (belirtilmedi/saatlik/nihai_toplam)',
   ilkSaatFiyati: '1. Saat Fiyatı (₺)',
@@ -154,6 +159,9 @@ export default function OtomasyonMerkezi() {
   const [denetimFiltre, setDenetimFiltre] = useState('bekliyor') // 'bekliyor' | 'onaylandi' | 'reddedildi'
   const [islenenId, setIslenenId] = useState(null)
   const [onizlemeUrl, setOnizlemeUrl] = useState(null)
+  const [planlamaKalemleri, setPlanlamaKalemleri] = useState([])
+  const [yeniKalemModu, setYeniKalemModu] = useState({}) // { [taslakId]: true }
+  const [kalemEkleniyorId, setKalemEkleniyorId] = useState(null)
 
   // AI Anahtar Ayarları Modalı
   const [ayarAcik, setAyarAcik] = useState(false)
@@ -180,14 +188,57 @@ export default function OtomasyonMerkezi() {
     if (p === 'chat' || p === 'denetim' || p === 'ajanlar') setAktifSekme(p)
   }, [searchParams])
 
+  const planlamaKalemleriniYenile = async () => {
+    try {
+      const { data } = await supabase.from('planlama_kalemleri').select('id, ad, sira').order('sira')
+      if (Array.isArray(data)) setPlanlamaKalemleri(data)
+    } catch { /* ignore */ }
+  }
+
+  const yeniPlanlamaKalemiEkle = async (taslakId, yeniAd) => {
+    const temiz = String(yeniAd || '').trim()
+    if (!temiz) {
+      alert('Lütfen yeni imalat kalemi adını yazın.')
+      return
+    }
+    setKalemEkleniyorId(taslakId)
+    try {
+      const mevcut = planlamaKalemleri.find(
+        (k) => k.ad.trim().toLocaleLowerCase('tr-TR') === temiz.toLocaleLowerCase('tr-TR')
+      )
+      if (mevcut) {
+        taslakAlaniGuncelle(taslakId, 'kalemAd', mevcut.ad)
+        setYeniKalemModu((p) => ({ ...p, [taslakId]: false }))
+        return
+      }
+      const maxSira = planlamaKalemleri.reduce((mx, k) => Math.max(mx, Number(k.sira) || 0), 0)
+      const { data, error } = await supabase
+        .from('planlama_kalemleri')
+        .insert({ ad: temiz, sira: maxSira + 1 })
+        .select('id, ad, sira')
+        .single()
+      if (error) throw error
+      if (data) {
+        setPlanlamaKalemleri((prev) => [...prev, data])
+        taslakAlaniGuncelle(taslakId, 'kalemAd', data.ad)
+        setYeniKalemModu((p) => ({ ...p, [taslakId]: false }))
+      }
+    } catch (err) {
+      alert('İmalat kalemi eklenemedi: ' + (err.message || err))
+    } finally {
+      setKalemEkleniyorId(null)
+    }
+  }
+
   useEffect(() => {
     const yukle = async () => {
-      const [mList, kList, key, tg, aKonfig] = await Promise.all([
+      const [mList, kList, key, tg, aKonfig, kalemRes] = await Promise.all([
         operasyonVerisiYukle(KEY_ASISTAN_CHAT, []),
         operasyonVerisiYukle(KEY_OTOMASYON_KUYRUK, []),
         geminiAnahtariYukle(),
         telegramAyarYukle(),
         ajanKonfigYukle(),
+        supabase.from('planlama_kalemleri').select('id, ad, sira').order('sira'),
       ])
       // Günlük sohbet geçmişi otomatik temizleme: yalnızca bugüne ait mesajları tut
       const hamMesajlar = Array.isArray(mList) ? mList : []
@@ -201,6 +252,7 @@ export default function OtomasyonMerkezi() {
       setApiKeyVar(Boolean(key))
       setTgAyar(tg)
       setAjanKonfig(aKonfig || VARSAYILAN_AJAN_KONFIG)
+      if (Array.isArray(kalemRes?.data)) setPlanlamaKalemleri(kalemRes.data)
     }
     yukle()
   }, [])
@@ -388,6 +440,9 @@ export default function OtomasyonMerkezi() {
       )
       setKuyruk(guncel)
       await operasyonVerisiKaydet(KEY_OTOMASYON_KUYRUK, guncel)
+      if (kayit.hedefModul === 'anlasma_planlama') {
+        planlamaKalemleriniYenile()
+      }
     } catch (err) {
       alert('Kayıt işlenemedi: ' + (err.message || err))
     } finally {
@@ -937,7 +992,54 @@ export default function OtomasyonMerkezi() {
                                 {isBos && k.durum === 'bekliyor' ? ' (Boş)' : ''}
                               </label>
                               {k.durum === 'bekliyor' ? (
-                                isUzunMetin ? (
+                                alanKey === 'kalemAd' ? (() => {
+                                  const mevcutEslesen = planlamaKalemleri.find(
+                                    (pk) => pk.ad.trim().toLocaleLowerCase('tr-TR') === String(alanVal || '').trim().toLocaleLowerCase('tr-TR')
+                                  )
+                                  const yeniAcik = Boolean(yeniKalemModu[k.id]) || (Boolean(alanVal) && !mevcutEslesen)
+                                  return (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                                      <select
+                                        value={yeniAcik ? '__yeni__' : (mevcutEslesen?.ad || '')}
+                                        onChange={(e) => {
+                                          if (e.target.value === '__yeni__') {
+                                            setYeniKalemModu((p) => ({ ...p, [k.id]: true }))
+                                          } else {
+                                            setYeniKalemModu((p) => ({ ...p, [k.id]: false }))
+                                            taslakAlaniGuncelle(k.id, alanKey, e.target.value)
+                                          }
+                                        }}
+                                        style={{ width: '100%', padding: '6px 8px', fontSize: 12.5, boxSizing: 'border-box', border: isBos ? '1.5px dashed #F59E0B' : '1px solid #CBD5E1', background: isBos ? '#FFFBEB' : '#FFFFFF', borderRadius: 6 }}
+                                      >
+                                        <option value="">İmalat kalemi seçin...</option>
+                                        {planlamaKalemleri.map((pk) => (
+                                          <option key={pk.id} value={pk.ad}>{pk.ad}</option>
+                                        ))}
+                                        <option value="__yeni__">➕ Yeni İmalat Kalemi Ekle...</option>
+                                      </select>
+                                      {yeniAcik && (
+                                        <div style={{ display: 'flex', gap: 5 }}>
+                                          <input
+                                            type="text"
+                                            value={alanVal ?? ''}
+                                            placeholder="Yeni kalem adı (ör: Mutfak)..."
+                                            onChange={(e) => taslakAlaniGuncelle(k.id, alanKey, e.target.value)}
+                                            style={{ flex: 1, minWidth: 0, padding: '5px 8px', fontSize: 12, borderRadius: 6, border: '1.5px solid #0284C7', background: '#F0F9FF' }}
+                                          />
+                                          <button
+                                            type="button"
+                                            disabled={kalemEkleniyorId === k.id || !String(alanVal || '').trim()}
+                                            onClick={() => yeniPlanlamaKalemiEkle(k.id, alanVal)}
+                                            style={{ padding: '5px 9px', borderRadius: 6, border: 'none', background: '#0284C7', color: '#FFFFFF', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                                            title="Bu kalemi sisteme ekle ki sonraki anlaşmalarda listede hazır çıksın"
+                                          >
+                                            {kalemEkleniyorId === k.id ? '...' : '+ Ekle'}
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )
+                                })() : isUzunMetin ? (
                                   <textarea
                                     rows={2}
                                     value={alanVal ?? ''}
