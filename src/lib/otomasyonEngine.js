@@ -7,6 +7,7 @@ import {
   KEY_MUHASEBE_FATURALAR,
   KEY_MUHASEBE_BELGELER,
 } from '../pages/Muhasebe'
+import { ajanKonfigYukle } from './ajanOrkestrator'
 
 export const KEY_OTOMASYON_KUYRUK = 'otomasyon_denetim_kuyrugu_v1'
 export const KEY_ASISTAN_CHAT = 'asistan_chat_gecmisi_v1'
@@ -201,72 +202,40 @@ function dosyaToBase64(file) {
   })
 }
 
-// =========================================================
-// GEMINI AI MESAJ & GÖRSEL ANALİZİ
-// =========================================================
-export async function asistanMesajAnalizEt({ metin, dosya, belgeUrl, santiyeler }) {
-  const apiKey = await geminiAnahtariYukle()
-  if (!apiKey) {
-    return {
-      mod: 'anahtar_yok',
-      cevap: 'Yapay zeka asistanının fiş/kartvizit okuyup sorularınızı yanıtlayabilmesi için sağ üstteki **"🔑 AI Ayarları"** butonundan ücretsiz Gemini API anahtarınızı 1 kez girmeniz yeterli.',
-      taslaklar: [],
-    }
-  }
-
-  const detayGerekli = !dosya && soruMu(metin)
-  const baglam = await canliBaglamTopla(santiyeler, detayGerekli)
-
-  const sistemPrompt = `Sen "Şantiye App" için çalışan uzman bir inşaat yönetim ve muhasebe asistanısın.
-Bugünün tarihi: ${baglam.bugun}.
-Kullanıcı (Serhat Hazar) sana Türkçe metin ve/veya görsel (fiş, fatura, dekont, kartvizit, kimlik, irsaliye, not) gönderecek.
-
-GÖREVİN:
-1. Eğer kullanıcı bir SORU soruyorsa (telefon numarası, harcama toplamı, vadesi gelen çek, verilen sözler, yarısı bizden bina no, açık görevler vb.), aşağıdaki CANLI VERİTABANI BAĞLAMI'na bakarak net, kısa, rakamları doğru Türkçe cevap ver ("mod": "soru_cevap").
-2. Eğer kullanıcı bir İŞLEM / KAYIT / BELGE / KARTVİZİT / SÖZ / NOT / SGK / FATURA / İRSALİYE / JCB paylaşıyorsa, bunu bir veya birden fazla onay taslağına dönüştür ("mod": "islem_taslagi"). Tek mesajda birden fazla işlem varsa ayrı taslaklar oluştur!
-
-DESTEKLENEN "hedefModul" DEĞERLERİ VE "veri" ALANLARI:
-- "gider": { baslik, kisi, tutar (sayı), tarih (YYYY-MM-DD), santiyeAd, odemeYontemi, aciklama }
-- "gelir": { baslik, kisi, tutar (sayı), tarih (YYYY-MM-DD), santiyeAd, tahsilatNoktasi, aciklama }
-- "rehber": { ad, firma, telefon, hizmetAlani, adres, santiyeAd, notMetni }
-- "soz_not": { tur ("soz" veya "not"), kategori ("Malik"|"Taşeron"|"Ödeme"|"Genel"), kisi, santiyeAd, terminTarihi (YYYY-MM-DD veya ""), icerik }
-- "gorev": { baslik, santiyeAd, oncelik ("kirmizi"|"turuncu"|"sari"|"yesil") }
-- "makine": { makineTuru (ör: "JCB","Vinç","Ekskavatör"), santiyeAd, calismaSaati (sayı), toplamTutar (sayı), cariAdi, tarih (YYYY-MM-DD), aciklama }
-- "muhasebe_calisan": { adSoyad, tcNo, telefon, taseronAd, santiyeAd, islemTuru ("giris"|"cikis"|"aktif"), girisTarihi (YYYY-MM-DD), cikisTarihi, gosterilecekGun, notMetni }
-- "muhasebe_fatura": { tip ("kesilecek"|"iade"), firmaAd, vergiNo, santiyeAd, tutar (sayı), kdvOrani ("20"|"10"|"1"|"0"), kdvDurum ("haric"|"dahil"), tarih (YYYY-MM-DD), aciklama }
-- "muhasebe_belge": { belgeTuru ("İrsaliye"|"Fatura"|"Beton İrsaliyesi"), santiyeAd, tedarikci, malzeme, teslimAlan, tarih (YYYY-MM-DD), notMetni }
-- "yarisi_bizden": { santiyeAd, binaNo, notMetni }
-
-ÖNEMLİ KURALLAR:
-- Şantiye adlarını, ödeme yöntemlerini ve cari adlarını mümkün olduğunca aşağıdaki mevcut listelerle birebir eşleştir.
-- SADECE geçerli bir JSON objesi döndür (markdown kod bloğu koyma):
-{
-  "mod": "soru_cevap" | "islem_taslagi",
-  "cevap": "Kullanıcıya gösterilecek net ve sıcak Türkçe yanıt",
-  "taslaklar": [
-    {
-      "hedefModul": "gider",
-      "ozet": "Kısa 1 satırlık özet (ör: Erdoğan Gökmen - Gökkuşağı Yapı 5.720 TL gider)",
-      "guven": 95,
-      "veri": { ... }
-    }
-  ]
+const MODUL_SEMA_ACIKLAMA = {
+  gider: '- "gider": { baslik, kisi, tutar (sayı), tarih (YYYY-MM-DD), santiyeAd, odemeYontemi, aciklama }',
+  gelir: '- "gelir": { baslik, kisi, tutar (sayı), tarih (YYYY-MM-DD), santiyeAd, tahsilatNoktasi, aciklama }',
+  rehber: '- "rehber": { ad, firma, telefon, hizmetAlani, adres, santiyeAd, notMetni }',
+  soz_not: '- "soz_not": { tur ("soz" veya "not"), kategori ("Malik"|"Taşeron"|"Ödeme"|"Genel"), kisi, santiyeAd, terminTarihi (YYYY-MM-DD veya ""), icerik }',
+  gorev: '- "gorev": { baslik, santiyeAd, oncelik ("kirmizi"|"turuncu"|"sari"|"yesil") }',
+  makine: '- "makine": { makineTuru (ör: "JCB","Vinç","Ekskavatör"), santiyeAd, calismaSaati (sayı), toplamTutar (sayı), cariAdi, tarih (YYYY-MM-DD), aciklama }',
+  muhasebe_calisan: '- "muhasebe_calisan": { adSoyad, tcNo, telefon, taseronAd, santiyeAd, islemTuru ("giris"|"cikis"|"aktif"), girisTarihi (YYYY-MM-DD), cikisTarihi, gosterilecekGun, notMetni }',
+  muhasebe_fatura: '- "muhasebe_fatura": { tip ("kesilecek"|"iade"), firmaAd, vergiNo, santiyeAd, tutar (sayı), kdvOrani ("20"|"10"|"1"|"0"), kdvDurum ("haric"|"dahil"), tarih (YYYY-MM-DD), aciklama }',
+  muhasebe_belge: '- "muhasebe_belge": { belgeTuru ("İrsaliye"|"Fatura"|"Beton İrsaliyesi"), santiyeAd, tedarikci, malzeme, teslimAlan, tarih (YYYY-MM-DD), notMetni }',
+  yarisi_bizden: '- "yarisi_bizden": { santiyeAd, binaNo, notMetni }',
 }
 
-CANLI VERİTABANI BAĞLAMI:
-${JSON.stringify(baglam)}`
+function sohbetGecmisiMetni(sohbetGecmisi = []) {
+  if (!Array.isArray(sohbetGecmisi) || sohbetGecmisi.length === 0) return ''
+  return sohbetGecmisi
+    .slice(-8)
+    .map((m) => {
+      const kim = m.rol === 'kullanici' ? 'KULLANICI' : `ASİSTAN${m.ajanEtiket ? ` (${m.ajanEtiket})` : ''}`
+      return `${kim}: ${String(m.metin || '').slice(0, 350)}`
+    })
+    .join('\n')
+}
 
-  const parts = [{ text: `${sistemPrompt}\n\nKULLANICI MESAJI:\n${metin || '(Sadece görsel gönderildi, görseli analiz edip uygun modüle taslak oluştur.)'}` }]
-
-  if (dosya) {
-    const inline = await dosyaToBase64(dosya)
-    parts.push({ inline_data: { mime_type: inline.mimeType, data: inline.data } })
+async function geminiJsonCagir({ apiKey, promptMetni, inlineDosya = null, temperature = 0.15 }) {
+  const parts = [{ text: promptMetni }]
+  if (inlineDosya) {
+    parts.push({ inline_data: { mime_type: inlineDosya.mimeType, data: inlineDosya.data } })
   }
 
   const hizliPayload = JSON.stringify({
     contents: [{ role: 'user', parts }],
     generationConfig: {
-      temperature: 0.15,
+      temperature,
       responseMimeType: 'application/json',
       thinkingConfig: { thinkingBudget: 0 },
     },
@@ -274,7 +243,7 @@ ${JSON.stringify(baglam)}`
   const standartPayload = JSON.stringify({
     contents: [{ role: 'user', parts }],
     generationConfig: {
-      temperature: 0.15,
+      temperature,
       responseMimeType: 'application/json',
     },
   })
@@ -296,7 +265,6 @@ ${JSON.stringify(baglam)}`
       `https://generativelanguage.googleapis.com/v1beta/models/${modelAdi}:generateContent?key=${encodeURIComponent(apiKey)}`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: hizliPayload }
     )
-    // Eğer model thinkingConfig desteklemiyorsa (400), standart payload ile hemen dene
     if (r.status === 400) {
       r = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelAdi}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -307,6 +275,8 @@ ${JSON.stringify(baglam)}`
   }
 
   const geciciVeyaYok = (status) => [404, 429, 500, 502, 503, 504].includes(status)
+  const gecersizModelMi = (ad) =>
+    /(tts|audio|image|imagen|veo|embedding|live|robotics|computer-use)/i.test(ad)
 
   let res = null
   let sonHata = ''
@@ -323,10 +293,6 @@ ${JSON.stringify(baglam)}`
     }
     if (!geciciVeyaYok(res.status)) break
   }
-
-  // Adaylar 404 veya 503 (yoğunluk) döndüyse hesaptaki diğer aktif metin/görsel Flash modellerini otomatik dene (TTS/Audio/Image hariç!)
-  const gecersizModelMi = (ad) =>
-    /(tts|audio|image|imagen|veo|embedding|live|robotics|computer-use)/i.test(ad)
 
   if (!res || !res.ok) {
     if (geciciVeyaYok(res?.status)) {
@@ -373,28 +339,94 @@ ${JSON.stringify(baglam)}`
 
   const json = await res.json()
   const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || ''
-  let parsed = null
   try {
     const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim()
-    parsed = JSON.parse(cleaned)
+    return { parsed: JSON.parse(cleaned), rawText }
   } catch {
+    return { parsed: null, rawText }
+  }
+}
+
+async function uzmanAjanCalistir({
+  apiKey,
+  uzman,
+  metin,
+  inlineDosya,
+  belgeUrl,
+  baglam,
+  gecmisMetni,
+  yonlendirmeNotu,
+}) {
+  const izinliModuller = Array.isArray(uzman.sorumluModuller) && uzman.sorumluModuller.length > 0
+    ? uzman.sorumluModuller.filter((m) => MODUL_SEMA_ACIKLAMA[m])
+    : Object.keys(MODUL_SEMA_ACIKLAMA)
+
+  const semaSatirlari = izinliModuller.map((m) => MODUL_SEMA_ACIKLAMA[m]).join('\n')
+
+  const uzmanPrompt = `${uzman.sistemPrompt || `Sen "${uzman.ad}" adlı uzman asistansın.`}
+${uzman.isKurallari ? `\nÖZEL İŞ KURALLARIN:\n${uzman.isKurallari}\n` : ''}
+Bugünün tarihi: ${baglam.bugun}.
+${yonlendirmeNotu ? `\nORKESTRACIDAN GELEN GÖREV NOTU:\n${yonlendirmeNotu}\n` : ''}
+GÖREVİN:
+1. Eğer kullanıcı bir SORU soruyorsa, aşağıdaki CANLI VERİTABANI BAĞLAMI'na bakarak net, kısa, rakamları doğru Türkçe yanıt ver ("mod": "soru_cevap").
+2. Eğer kullanıcı bir İŞLEM / KAYIT / BELGE paylaşıyorsa, sadece sorumlu olduğun hedef modüller için onay taslağı oluştur ("mod": "islem_taslagi"). Tek mesajda birden fazla işlem varsa ayrı taslaklar oluştur.
+
+SORUMLU OLDUĞUN "hedefModul" DEĞERLERİ VE "veri" ALANLARI:
+${semaSatirlari}
+
+ÖNEMLİ KURALLAR:
+- Şantiye adlarını, ödeme yöntemlerini ve cari adlarını mümkün olduğunca aşağıdaki mevcut listelerle birebir eşleştir.
+- SADECE geçerli bir JSON objesi döndür (markdown kod bloğu koyma):
+{
+  "mod": "soru_cevap" | "islem_taslagi",
+  "cevap": "Kullanıcıya gösterilecek net ve sıcak Türkçe yanıt",
+  "taslaklar": [
+    {
+      "hedefModul": "${izinliModuller[0] || 'soz_not'}",
+      "ozet": "Kısa 1 satırlık özet",
+      "guven": 95,
+      "veri": { }
+    }
+  ]
+}
+
+CANLI VERİTABANI BAĞLAMI:
+${JSON.stringify(baglam)}
+${gecmisMetni ? `\nBUGÜNKÜ SOHBET GEÇMİŞİ:\n${gecmisMetni}` : ''}
+
+KULLANICI MESAJI:
+${metin || '(Sadece görsel gönderildi, görseli analiz edip sorumlu olduğun modüle taslak oluştur.)'}`
+
+  const { parsed, rawText } = await geminiJsonCagir({
+    apiKey,
+    promptMetni: uzmanPrompt,
+    inlineDosya,
+    temperature: 0.15,
+  })
+
+  if (!parsed) {
     return {
       mod: 'soru_cevap',
       cevap: rawText || 'Yanıt çözümlenemedi, lütfen tekrar deneyin.',
       taslaklar: [],
+      ajan: { id: uzman.id, ad: uzman.ad, ikon: uzman.ikon, renk: uzman.renk },
     }
   }
 
   const taslaklar = Array.isArray(parsed.taslaklar)
     ? parsed.taslaklar.map((t, idx) => ({
-        id: `oto-${Date.now()}-${idx}`,
+        id: `oto-${Date.now()}-${uzman.id}-${idx}`,
         durum: 'bekliyor',
-        hedefModul: HEDEF_MODUL_META[t.hedefModul] ? t.hedefModul : 'soz_not',
+        hedefModul: HEDEF_MODUL_META[t.hedefModul] ? t.hedefModul : (izinliModuller[0] || 'soz_not'),
         ozet: t.ozet || 'Yeni otomasyon taslağı',
         guven: Number(t.guven) || 90,
         veri: t.veri || {},
         belgeUrl: belgeUrl || '',
         orijinalMesaj: metin || '(Görsel)',
+        ajanId: uzman.id,
+        ajanAd: uzman.ad,
+        ajanIkon: uzman.ikon || '🤖',
+        ajanRenk: uzman.renk || '#0F766E',
         olusturmaTarihi: new Date().toISOString(),
       }))
     : []
@@ -403,6 +435,173 @@ ${JSON.stringify(baglam)}`
     mod: taslaklar.length > 0 ? 'islem_taslagi' : (parsed.mod || 'soru_cevap'),
     cevap: parsed.cevap || (taslaklar.length > 0 ? `${taslaklar.length} işlem taslağı Otomasyon Denetim'e gönderildi.` : 'İşlem tamamlandı.'),
     taslaklar,
+    ajan: { id: uzman.id, ad: uzman.ad, ikon: uzman.ikon, renk: uzman.renk },
+  }
+}
+
+// =========================================================
+// GEMINI AI — ORKESTRACI + UZMAN AJANLAR YÖNLENDİRME MOTORU
+// =========================================================
+export async function asistanMesajAnalizEt({
+  metin,
+  dosya,
+  belgeUrl,
+  santiyeler,
+  sohbetGecmisi = [],
+  ajanKonfig = null,
+  manuelAjanId = 'otomatik',
+}) {
+  const apiKey = await geminiAnahtariYukle()
+  if (!apiKey) {
+    return {
+      mod: 'anahtar_yok',
+      cevap: 'Yapay zeka asistanının fiş/kartvizit okuyup sorularınızı yanıtlayabilmesi için sağ üstteki **"🔑 AI Ayarları"** butonundan ücretsiz Gemini API anahtarınızı 1 kez girmeniz yeterli.',
+      taslaklar: [],
+      calisanAjanlar: [],
+    }
+  }
+
+  const konfig = ajanKonfig || (await ajanKonfigYukle())
+  const orkestrator = konfig.orkestrator
+  const aktifUzmanlar = (konfig.uzmanlar || []).filter((u) => u.aktif !== false)
+  const gecmisMetni = sohbetGecmisiMetni(sohbetGecmisi)
+  const inlineDosya = dosya ? await dosyaToBase64(dosya) : null
+  const detayGerekli = !dosya && soruMu(metin)
+
+  // 1) KULLANICI MANUEL OLARAK BELİRLİ BİR UZMANI SEÇTİYSE DOĞRUDAN ÇALIŞTIR
+  if (manuelAjanId && manuelAjanId !== 'otomatik') {
+    const seciliUzman = aktifUzmanlar.find((u) => u.id === manuelAjanId)
+    if (seciliUzman) {
+      const baglam = await canliBaglamTopla(santiyeler, detayGerekli)
+      const sonuc = await uzmanAjanCalistir({
+        apiKey,
+        uzman: seciliUzman,
+        metin,
+        inlineDosya,
+        belgeUrl,
+        baglam,
+        gecmisMetni,
+        yonlendirmeNotu: '',
+      })
+      return {
+        mod: sonuc.mod,
+        cevap: sonuc.cevap,
+        taslaklar: sonuc.taslaklar,
+        calisanAjanlar: [sonuc.ajan],
+        orkestratorKullandi: false,
+      }
+    }
+  }
+
+  // 2) ORKESTRACI AJAN — SOHBETİ YÖNET VE UZMAN AJAN(LAR)I SEÇ
+  let secilenUzmanlar = []
+  let yonlendirmeNotu = ''
+
+  if (aktifUzmanlar.length > 0) {
+    const uzmanKatalogu = aktifUzmanlar.map((u) => ({
+      id: u.id,
+      ad: u.ad,
+      uzmanlikAlani: u.uzmanlikAlani,
+      sorumluModuller: u.sorumluModuller,
+    }))
+
+    const orkestratorPrompt = `${orkestrator.sistemPrompt}
+${orkestrator.isKurallari ? `\nORKESTRACININ ÖZEL İŞ KURALLARI:\n${orkestrator.isKurallari}\n` : ''}
+Bugünün tarihi: ${bugun()}.
+Mevcut Şantiyeler: ${(santiyeler || []).map((s) => s.ad).join(', ') || 'Genel'}
+
+EKİBİNDEKİ AKTİF UZMAN AJANLAR:
+${JSON.stringify(uzmanKatalogu, null, 2)}
+
+KARAR FORMATI — SADECE geçerli bir JSON döndür (markdown kod bloğu koyma):
+{
+  "aksiyon": "uzmana_yonlendir" | "dogrudan_cevapla" | "netlestir",
+  "hedefAjanIdler": ["uzman_id"],
+  "yonlendirmeNotu": "Uzman ajana verilecek net görev özeti (sohbet geçmişinden birleştirilen bilgiler dahil)",
+  "cevap": "Sadece aksiyon 'dogrudan_cevapla' veya 'netlestir' ise kullanıcıya verilecek Türkçe mesaj"
+}
+
+${gecmisMetni ? `BUGÜNKÜ SOHBET GEÇMİŞİ:\n${gecmisMetni}\n` : ''}
+KULLANICI SON MESAJI:
+${metin || '(Kullanıcı sadece belge/fotoğraf gönderdi; görseli inceleyip doğru uzman ajana yönlendir.)'}`
+
+    const { parsed: orkKarar } = await geminiJsonCagir({
+      apiKey,
+      promptMetni: orkestratorPrompt,
+      inlineDosya,
+      temperature: 0.1,
+    })
+
+    if (orkKarar) {
+      if ((orkKarar.aksiyon === 'dogrudan_cevapla' || orkKarar.aksiyon === 'netlestir') && orkKarar.cevap) {
+        return {
+          mod: orkKarar.aksiyon === 'netlestir' ? 'netlestirme' : 'soru_cevap',
+          cevap: orkKarar.cevap,
+          taslaklar: [],
+          calisanAjanlar: [{
+            id: 'orkestrator',
+            ad: orkestrator.ad,
+            ikon: orkestrator.ikon || '🎯',
+            renk: orkestrator.renk || '#0F766E',
+          }],
+          orkestratorKullandi: true,
+        }
+      }
+
+      yonlendirmeNotu = orkKarar.yonlendirmeNotu || ''
+      const istenenIdler = Array.isArray(orkKarar.hedefAjanIdler) ? orkKarar.hedefAjanIdler : []
+      secilenUzmanlar = istenenIdler
+        .map((id) => aktifUzmanlar.find((u) => u.id === id))
+        .filter(Boolean)
+    }
+  }
+
+  // Fallback: Orkestracı ajan seçemediyse ilk aktif uzmanı kullan
+  if (secilenUzmanlar.length === 0 && aktifUzmanlar.length > 0) {
+    secilenUzmanlar = [aktifUzmanlar[0]]
+  }
+
+  if (secilenUzmanlar.length === 0) {
+    return {
+      mod: 'soru_cevap',
+      cevap: '⚠️ Şu an aktif uzman ajan bulunmuyor. "🧠 Ajanlar & Promptlar" sekmesinden en az bir uzman ajanı aktif edin.',
+      taslaklar: [],
+      calisanAjanlar: [],
+      orkestratorKullandi: true,
+    }
+  }
+
+  // 3) SEÇİLEN UZMAN AJAN(LAR)I PARALEL ÇALIŞTIR
+  const baglam = await canliBaglamTopla(santiyeler, detayGerekli)
+  const uzmanSonuclari = await Promise.all(
+    secilenUzmanlar.map((uzman) =>
+      uzmanAjanCalistir({
+        apiKey,
+        uzman,
+        metin,
+        inlineDosya,
+        belgeUrl,
+        baglam,
+        gecmisMetni,
+        yonlendirmeNotu,
+      })
+    )
+  )
+
+  const tumTaslaklar = uzmanSonuclari.flatMap((s) => s.taslaklar || [])
+  const birlesikCevap = uzmanSonuclari.length === 1
+    ? uzmanSonuclari[0].cevap
+    : uzmanSonuclari
+        .map((s) => `${s.ajan.ikon} **${s.ajan.ad}:**\n${s.cevap}`)
+        .join('\n\n')
+
+  return {
+    mod: tumTaslaklar.length > 0 ? 'islem_taslagi' : (uzmanSonuclari[0]?.mod || 'soru_cevap'),
+    cevap: birlesikCevap,
+    taslaklar: tumTaslaklar,
+    calisanAjanlar: uzmanSonuclari.map((s) => s.ajan),
+    orkestratorNotu: yonlendirmeNotu,
+    orkestratorKullandi: true,
   }
 }
 

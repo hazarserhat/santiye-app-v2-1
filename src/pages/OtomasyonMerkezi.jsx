@@ -21,6 +21,13 @@ import {
   sabahRaporuOlustur,
   aksamRaporuOlustur,
 } from '../lib/telegramServis'
+import {
+  VARSAYILAN_AJAN_KONFIG,
+  ajanKonfigYukle,
+  bugununMesajlariniFiltrele,
+  yerelGunAnahtari,
+} from '../lib/ajanOrkestrator'
+import AjanlarPromptPanel from '../components/AjanlarPromptPanel'
 
 const ORNEK_KOMUTLAR = [
   'Gökkuşağı Yapı\'nın telefon numarası neydi?',
@@ -80,10 +87,14 @@ export default function OtomasyonMerkezi() {
   const [searchParams, setSearchParams] = useSearchParams()
 
   const baslangicSekme = searchParams.get('sekme')
-  const [aktifSekme, setAktifSekme] = useState(baslangicSekme === 'denetim' ? 'denetim' : 'chat')
+  const [aktifSekme, setAktifSekme] = useState(
+    baslangicSekme === 'denetim' || baslangicSekme === 'ajanlar' ? baslangicSekme : 'chat'
+  )
 
   const [mesajlar, setMesajlar] = useState([])
   const [kuyruk, setKuyruk] = useState([])
+  const [ajanKonfig, setAjanKonfig] = useState(VARSAYILAN_AJAN_KONFIG)
+  const [seciliAjanModu, setSeciliAjanModu] = useState('otomatik') // 'otomatik' (Orkestracı) veya uzman ajan id
   const [girdi, setGirdi] = useState('')
   const [seciliDosya, setSeciliDosya] = useState(null)
   const [seciliOnizleme, setSeciliOnizleme] = useState('')
@@ -115,25 +126,40 @@ export default function OtomasyonMerkezi() {
 
   useEffect(() => {
     const p = searchParams.get('sekme')
-    if (p === 'chat' || p === 'denetim') setAktifSekme(p)
+    if (p === 'chat' || p === 'denetim' || p === 'ajanlar') setAktifSekme(p)
   }, [searchParams])
 
   useEffect(() => {
     const yukle = async () => {
-      const [mList, kList, key, tg] = await Promise.all([
+      const [mList, kList, key, tg, aKonfig] = await Promise.all([
         operasyonVerisiYukle(KEY_ASISTAN_CHAT, []),
         operasyonVerisiYukle(KEY_OTOMASYON_KUYRUK, []),
         geminiAnahtariYukle(),
         telegramAyarYukle(),
+        ajanKonfigYukle(),
       ])
-      setMesajlar(Array.isArray(mList) ? mList : [])
+      // Günlük sohbet geçmişi otomatik temizleme: yalnızca bugüne ait mesajları tut
+      const hamMesajlar = Array.isArray(mList) ? mList : []
+      const bugunMesajlari = bugununMesajlariniFiltrele(hamMesajlar)
+      if (hamMesajlar.length !== bugunMesajlari.length) {
+        operasyonVerisiKaydet(KEY_ASISTAN_CHAT, bugunMesajlari).catch(() => {})
+      }
+      setMesajlar(bugunMesajlari)
       setKuyruk(Array.isArray(kList) ? kList : [])
       setApiKeyInput(key || '')
       setApiKeyVar(Boolean(key))
       setTgAyar(tg)
+      setAjanKonfig(aKonfig || VARSAYILAN_AJAN_KONFIG)
     }
     yukle()
   }, [])
+
+  const sohbetiTemizle = async () => {
+    if (mesajlar.length === 0) return
+    if (!window.confirm('Bugünkü sohbet geçmişini temizlemek istiyor musunuz? (Onay bekleyen taslaklarınız etkilenmez.)')) return
+    setMesajlar([])
+    await operasyonVerisiKaydet(KEY_ASISTAN_CHAT, [])
+  }
 
   useEffect(() => {
     if (!ilkYuklemeTamamRef.current) {
@@ -202,6 +228,9 @@ export default function OtomasyonMerkezi() {
         belgeUrl = driveRes?.url || ''
       }
 
+      // Gün değiştiyse gönderim öncesinde eski günün mesajlarını otomatik temizle
+      const bugunMevcut = bugununMesajlariniFiltrele(mesajlar)
+
       const kullaniciMesaji = {
         id: `msg-u-${Date.now()}`,
         rol: 'kullanici',
@@ -209,7 +238,7 @@ export default function OtomasyonMerkezi() {
         belgeUrl,
         tarih: new Date().toISOString(),
       }
-      const yeniMesajlar1 = [...mesajlar, kullaniciMesaji].slice(-60)
+      const yeniMesajlar1 = [...bugunMevcut, kullaniciMesaji].slice(-60)
       setMesajlar(yeniMesajlar1)
       await operasyonVerisiKaydet(KEY_ASISTAN_CHAT, yeniMesajlar1)
 
@@ -218,6 +247,9 @@ export default function OtomasyonMerkezi() {
         dosya: dosyaKopya,
         belgeUrl,
         santiyeler,
+        sohbetGecmisi: bugunMevcut,
+        ajanKonfig,
+        manuelAjanId: seciliAjanModu,
       })
 
       if (sonuc.taslaklar?.length > 0) {
@@ -232,17 +264,23 @@ export default function OtomasyonMerkezi() {
             telegramMesajGonder({
               botToken: tgAyar.botToken,
               chatId: tgAyar.chatId,
-              metin: `🛡️ <b>Yeni Otomasyon Denetim Taslağı</b>\n• Hedef: <b>${meta.ikon} ${meta.etiket}</b>\n• Özet: ${t.ozet}`,
+              metin: `🛡️ <b>Yeni Otomasyon Denetim Taslağı</b>\n• Ajan: <b>${t.ajanIkon || '🤖'} ${t.ajanAd || 'Asistan'}</b>\n• Hedef: <b>${meta.ikon} ${meta.etiket}</b>\n• Özet: ${t.ozet}`,
             }).catch(() => {})
           }
         }
       }
+
+      const calisanAjanlar = Array.isArray(sonuc.calisanAjanlar) ? sonuc.calisanAjanlar : []
+      const ajanEtiket = calisanAjanlar.map((a) => `${a.ikon || '🤖'} ${a.ad}`).join(' + ')
 
       const asistanMesaji = {
         id: `msg-a-${Date.now()}`,
         rol: 'asistan',
         metin: sonuc.cevap,
         taslakSayisi: sonuc.taslaklar?.length || 0,
+        calisanAjanlar,
+        ajanEtiket,
+        orkestratorKullandi: Boolean(sonuc.orkestratorKullandi),
         tarih: new Date().toISOString(),
       }
       const yeniMesajlar2 = [...yeniMesajlar1, asistanMesaji].slice(-60)
@@ -378,55 +416,83 @@ export default function OtomasyonMerkezi() {
         </div>
       </div>
 
-      {/* 2 ANA SEKME */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 14 }}>
+      {/* 3 ANA SEKME */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginBottom: 14 }}>
         <button
           type="button"
           onClick={() => sekmeDegistir('chat')}
           style={{
-            padding: '11px 12px',
+            padding: '10px 8px',
             borderRadius: 12,
             border: aktifSekme === 'chat' ? '1.5px solid #0F766E' : '1px solid #E2E8F0',
             background: aktifSekme === 'chat' ? '#F0FDFA' : '#FFFFFF',
             color: aktifSekme === 'chat' ? '#0F766E' : '#475569',
             fontWeight: 800,
-            fontSize: 13.5,
+            fontSize: 12.5,
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 6,
+            gap: 5,
+            minWidth: 0,
           }}
         >
           <span>💬</span>
-          <span>Asistan Chat</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Asistan Chat</span>
         </button>
 
         <button
           type="button"
           onClick={() => sekmeDegistir('denetim')}
           style={{
-            padding: '11px 12px',
+            padding: '10px 8px',
             borderRadius: 12,
             border: aktifSekme === 'denetim' ? '1.5px solid #B45309' : '1px solid #E2E8F0',
             background: aktifSekme === 'denetim' ? '#FFFBEB' : '#FFFFFF',
             color: aktifSekme === 'denetim' ? '#B45309' : '#475569',
             fontWeight: 800,
-            fontSize: 13.5,
+            fontSize: 12.5,
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 6,
+            gap: 5,
+            minWidth: 0,
           }}
         >
           <span>🛡️</span>
-          <span>Otomasyon Denetim</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Denetim</span>
           {bekleyenSayisi > 0 && (
-            <span style={{ fontSize: 11, background: '#DC2626', color: '#FFFFFF', borderRadius: 999, padding: '1px 7px' }}>
+            <span style={{ fontSize: 10.5, background: '#DC2626', color: '#FFFFFF', borderRadius: 999, padding: '1px 6px', flexShrink: 0 }}>
               {bekleyenSayisi}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => sekmeDegistir('ajanlar')}
+          style={{
+            padding: '10px 8px',
+            borderRadius: 12,
+            border: aktifSekme === 'ajanlar' ? '1.5px solid #4F46E5' : '1px solid #E2E8F0',
+            background: aktifSekme === 'ajanlar' ? '#EEF2FF' : '#FFFFFF',
+            color: aktifSekme === 'ajanlar' ? '#4338CA' : '#475569',
+            fontWeight: 800,
+            fontSize: 12.5,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 5,
+            minWidth: 0,
+          }}
+        >
+          <span>🧠</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Ajanlar</span>
+          <span style={{ fontSize: 10.5, background: aktifSekme === 'ajanlar' ? '#4F46E5' : '#E2E8F0', color: aktifSekme === 'ajanlar' ? '#FFFFFF' : '#475569', borderRadius: 999, padding: '1px 6px', flexShrink: 0 }}>
+            {(ajanKonfig?.uzmanlar || []).filter((u) => u.aktif !== false).length}
+          </span>
         </button>
       </div>
 
@@ -435,16 +501,54 @@ export default function OtomasyonMerkezi() {
       {/* ========================================================= */}
       {aktifSekme === 'chat' && (
         <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 16, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 520 }}>
+          {/* Üst Orkestracı & Günlük Sohbet Çubuğu */}
+          <div style={{
+            padding: '8px 12px',
+            background: '#F0FDFA',
+            borderBottom: '1px solid #CCFBF1',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            fontSize: 11.5,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', color: '#0F766E', fontWeight: 700 }}>
+              <span>{ajanKonfig?.orkestrator?.ikon || '🎯'} {ajanKonfig?.orkestrator?.ad || 'Orkestracı'}</span>
+              <span style={{ color: '#64748B', fontWeight: 600 }}>
+                • 📅 {new Date(`${yerelGunAnahtari()}T12:00:00`).toLocaleDateString('tr-TR')} (Her gün otomatik sıfırlanır)
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                onClick={() => sekmeDegistir('ajanlar')}
+                style={{ padding: '4px 9px', borderRadius: 8, border: '1px solid #99F6E4', background: '#FFFFFF', color: '#0F766E', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+              >
+                🧠 Promptlar
+              </button>
+              {mesajlar.length > 0 && (
+                <button
+                  type="button"
+                  onClick={sohbetiTemizle}
+                  style={{ padding: '4px 9px', borderRadius: 8, border: '1px solid #FECDD3', background: '#FFF1F2', color: '#BE123C', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  🧹 Temizle
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Mesaj Alanı */}
-          <div ref={chatListeRef} style={{ flex: 1, padding: 14, overflowY: 'auto', maxHeight: '58vh', display: 'flex', flexDirection: 'column', gap: 10, background: '#F8FAFC' }}>
+          <div ref={chatListeRef} style={{ flex: 1, padding: 14, overflowY: 'auto', maxHeight: '56vh', display: 'flex', flexDirection: 'column', gap: 10, background: '#F8FAFC' }}>
             {mesajlar.length === 0 && (
               <div style={{ textAlign: 'center', padding: '22px 12px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-                <div style={{ fontSize: 34 }}>🤖</div>
+                <div style={{ fontSize: 34 }}>{ajanKonfig?.orkestrator?.ikon || '🎯'}</div>
                 <div style={{ fontSize: 15, fontWeight: 800, color: '#0F172A' }}>
-                  Şantiye Asistanınız Hazır!
+                  {ajanKonfig?.orkestrator?.ad || 'Şantiye Orkestracı Ajanı'} Hazır!
                 </div>
-                <div style={{ fontSize: 12.5, color: '#64748B', maxWidth: 460 }}>
-                  Fiş, fatura, kartvizit, kimlik fotoğrafı veya metin paylaşın; hangi modüle nasıl işleneceğini hazırlayıp <strong>Otomasyon Denetim</strong>&apos;e göndereyim. Veya doğrudan soru sorun!
+                <div style={{ fontSize: 12.5, color: '#64748B', maxWidth: 480 }}>
+                  Mesajınızı veya belgenizi gönderin; <strong>Orkestracı</strong> ilgili uzman ajana yönlendirip <strong>Otomasyon Denetim</strong>&apos;e taslak hazırlasın. Sohbet geçmişi her gün otomatik temizlenir.
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center', marginTop: 6 }}>
@@ -488,6 +592,23 @@ export default function OtomasyonMerkezi() {
                   boxShadow: '0 1px 4px rgba(15,23,42,0.05)',
                 }}
               >
+                {m.rol === 'asistan' && m.ajanEtiket && (
+                  <div style={{
+                    fontSize: 10.5,
+                    fontWeight: 800,
+                    color: '#0F766E',
+                    background: '#F0FDFA',
+                    border: '1px solid #CCFBF1',
+                    borderRadius: 999,
+                    padding: '2px 8px',
+                    display: 'inline-block',
+                    marginBottom: 6,
+                  }}>
+                    {m.orkestratorKullandi && m.calisanAjanlar?.[0]?.id !== 'orkestrator'
+                      ? `🎯 Orkestracı → ${m.ajanEtiket}`
+                      : m.ajanEtiket}
+                  </div>
+                )}
                 {m.belgeUrl && (
                   <div style={{ marginBottom: 6 }}>
                     <button
@@ -524,7 +645,7 @@ export default function OtomasyonMerkezi() {
 
             {gonderiliyor && (
               <div style={{ alignSelf: 'flex-start', background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 14, padding: '10px 14px', fontSize: 13, color: '#64748B', fontWeight: 600 }}>
-                ⏳ Ajan analiz ediyor...
+                ⏳ {seciliAjanModu === 'otomatik' ? 'Orkestracı analiz edip ilgili uzman ajana yönlendiriyor...' : 'Uzman ajan analiz ediyor...'}
               </div>
             )}
           </div>
@@ -545,6 +666,44 @@ export default function OtomasyonMerkezi() {
             }}
             style={{ padding: 12, borderTop: '1px solid #E2E8F0', background: '#FFFFFF', display: 'flex', flexDirection: 'column', gap: 8 }}
           >
+            {/* Aktif Ajan Seçici (Varsayılan: Orkestracı Otomatik) */}
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setSeciliAjanModu('otomatik')}
+                style={{
+                  padding: '4px 9px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: seciliAjanModu === 'otomatik' ? '1.5px solid #0F766E' : '1px solid #E2E8F0',
+                  background: seciliAjanModu === 'otomatik' ? '#0F766E' : '#F8FAFC',
+                  color: seciliAjanModu === 'otomatik' ? '#FFFFFF' : '#475569',
+                }}
+              >
+                🎯 Otomatik (Orkestracı)
+              </button>
+              {(ajanKonfig?.uzmanlar || []).filter((u) => u.aktif !== false).map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => setSeciliAjanModu(u.id)}
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    border: seciliAjanModu === u.id ? `1.5px solid ${u.renk || '#0F766E'}` : '1px solid #E2E8F0',
+                    background: seciliAjanModu === u.id ? (u.renk || '#0F766E') : '#F8FAFC',
+                    color: seciliAjanModu === u.id ? '#FFFFFF' : '#475569',
+                  }}
+                >
+                  {u.ikon} {u.ad}
+                </button>
+              ))}
+            </div>
             {seciliDosya && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#F0FDFA', border: '1px solid #99F6E4', borderRadius: 10, padding: '6px 10px' }}>
                 {seciliOnizleme && <img src={seciliOnizleme} alt="Önizleme" style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 6 }} />}
@@ -665,6 +824,11 @@ export default function OtomasyonMerkezi() {
                       <span style={{ fontSize: 12, fontWeight: 800, padding: '4px 10px', borderRadius: 8, background: meta.bg, color: meta.renk, border: `1px solid ${meta.border}` }}>
                         {meta.ikon} Nereye: {meta.etiket}
                       </span>
+                      {k.ajanAd && (
+                        <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: '#F1F5F9', color: '#334155', border: '1px solid #E2E8F0' }}>
+                          {k.ajanIkon || '🤖'} {k.ajanAd}
+                        </span>
+                      )}
                       {k.durum === 'bekliyor' && (
                         <select
                           value={k.hedefModul}
@@ -777,6 +941,16 @@ export default function OtomasyonMerkezi() {
             })}
           </div>
         </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* SEKME 3: AJANLAR & PROMPTLAR (ORKESTRACI + UZMANLAR)      */}
+      {/* ========================================================= */}
+      {aktifSekme === 'ajanlar' && (
+        <AjanlarPromptPanel
+          ajanKonfig={ajanKonfig}
+          onKonfigDegisti={(yeni) => setAjanKonfig(yeni)}
+        />
       )}
 
       {/* TELEGRAM BOT & RAPOR AYAR MODALI */}
