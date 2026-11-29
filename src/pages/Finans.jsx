@@ -1840,7 +1840,7 @@ export default function Finans() {
                 borderBottom: panelAcik ? '1px solid #E2E8F0' : 'none'
               }}
             >
-              <div className="finans-tek-satir-strip" style={{ flex: 1, minWidth: 0 }}>
+              <div className="finans-tek-satir-strip">
                 <button
                   type="button"
                   onClick={() => {
@@ -1862,7 +1862,7 @@ export default function Finans() {
                     color: girisModu === 'gider' ? '#BE123C' : '#475569'
                   }}
                 >
-                  💸 Gider Ekle
+                  💸 Gider<span className="finans-uzun-etiket"> Ekle</span>
                 </button>
 
                 {!isSantiyeSefi && (
@@ -1888,7 +1888,7 @@ export default function Finans() {
                         color: girisModu === 'gelir' ? '#047857' : '#475569'
                       }}
                     >
-                      💰 Gelir Ekle
+                      💰 Gelir<span className="finans-uzun-etiket"> Ekle</span>
                     </button>
 
                     {yonetici && (
@@ -1928,7 +1928,7 @@ export default function Finans() {
                         color: girisModu === 'virman' ? '#1D4ED8' : '#475569'
                       }}
                     >
-                      🔄 Virman / Kasa
+                      🔄 Virman<span className="finans-uzun-etiket"> / Kasa</span>
                     </button>
 
                     <button
@@ -1955,30 +1955,30 @@ export default function Finans() {
                     </button>
                   </>
                 )}
-              </div>
 
-              <button
-                type="button"
-                className="finans-panel-gizle-btn"
-                onClick={() => setPanelAcik((p) => !p)}
-                style={{
-                  background: '#FFFFFF',
-                  border: '1px solid #CBD5E1',
-                  borderRadius: 8,
-                  padding: '6px 10px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: '#475569',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap'
-                }}
-              >
-                {panelAcik ? '▲ Gizle' : '▼ Aç'}
-              </button>
+                <button
+                  type="button"
+                  className="finans-panel-gizle-btn"
+                  onClick={() => setPanelAcik((p) => !p)}
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1px solid #CBD5E1',
+                    borderRadius: 10,
+                    padding: '8px 12px',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: '#475569',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {panelAcik ? '▲ Gizle' : '▼ Aç'}
+                </button>
+              </div>
             </div>
 
             {panelAcik && (
-              <div style={{ padding: '16px 18px' }}>
+              <div className="finans-panel-govde">
                 {/* ==================== 1. GİDER FORMU ==================== */}
                 {girisModu === 'gider' && (
                   <form onSubmit={giderKaydet}>
@@ -2893,7 +2893,7 @@ export default function Finans() {
                           />
 
                           {/* Timeline Kartı */}
-                          <div style={{
+                          <div className="finans-kart" style={{
                             background: '#FFFFFF',
                             borderRadius: 14,
                             padding: '12px 14px',
@@ -2902,13 +2902,13 @@ export default function Finans() {
                             boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)'
                           }}>
                             {duzenleniyor ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                              <div className="finans-duzenle-form">
                                 <div style={{ fontSize: 12.5, fontWeight: 800, color: '#0F172A', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                   <span>✏️ {item.etiket} Kaydını Düzenle</span>
                                   <button type="button" onClick={() => setDuzenlenenKey(null)} style={{ background: 'none', border: 'none', color: '#64748B', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>✕</button>
                                 </div>
 
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+                                <div className="finans-duzenle-grid">
                                   {item.kaynak === 'gider' && (
                                     <div>
                                       <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Başlık</label>
@@ -3129,9 +3129,9 @@ export default function Finans() {
                                       )}
                                     </div>
 
-                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                      <label style={{ flex: '1 1 110px', padding: '8px 10px', borderRadius: 9, border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#1E293B', fontSize: 12, fontWeight: 700, textAlign: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                                        🖼️ Arşivden Seç
+                                    <div className="finans-duzenle-belge-butonlar">
+                                      <label style={{ padding: '8px 6px', borderRadius: 9, border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#1E293B', fontSize: 12, fontWeight: 700, textAlign: 'center', cursor: 'pointer', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                                        🖼️ Arşiv<span className="finans-uzun-etiket">den Seç</span>
                                         <input
                                           type="file"
                                           accept="image/*,application/pdf,.pdf"
@@ -3146,14 +3146,14 @@ export default function Finans() {
                                       <button
                                         type="button"
                                         onClick={() => setTarayiciHedef({ onTarandi: (file) => setDuzForm((p) => ({ ...p, yeniBelge: file, belgeKaldir: false })) })}
-                                        style={{ flex: '1 1 105px', padding: '8px 10px', borderRadius: 9, border: '1px solid #99F6E4', background: '#F0FDFA', color: '#0F766E', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                                        style={{ padding: '8px 6px', borderRadius: 9, border: '1px solid #99F6E4', background: '#F0FDFA', color: '#0F766E', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
                                       >
-                                        📄 Belge Tara
+                                        📄 <span className="finans-uzun-etiket">Belge </span>Tara
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => panodanGorselYapistir((file) => setDuzForm((p) => ({ ...p, yeniBelge: file, belgeKaldir: false })))}
-                                        style={{ flex: '1 1 95px', padding: '8px 10px', borderRadius: 9, border: '1px solid #BFDBFE', background: '#EFF6FF', color: '#1D4ED8', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                                        style={{ padding: '8px 6px', borderRadius: 9, border: '1px solid #BFDBFE', background: '#EFF6FF', color: '#1D4ED8', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
                                       >
                                         📋 Yapıştır
                                       </button>

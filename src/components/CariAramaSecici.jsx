@@ -70,7 +70,7 @@ export default function CariAramaSecici({ deger, value, onDegisti, onChange, pla
   }
 
   return (
-    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '100%' }} ref={kutuRef}>
+    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', width: '100%', minWidth: 0, maxWidth: '100%' }} ref={kutuRef}>
       <input
         type="text"
         placeholder={placeholder || 'Cari/Ortak/Temsilci Ara...'}
@@ -84,6 +84,8 @@ export default function CariAramaSecici({ deger, value, onDegisti, onChange, pla
           borderRadius: 10,
           margin: 0,
           width: '100%',
+          minWidth: 0,
+          maxWidth: '100%',
           boxSizing: 'border-box',
           backgroundColor: '#FFFFFF',
           border: '1px solid #CBD5E1',

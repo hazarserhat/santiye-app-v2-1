@@ -1027,6 +1027,14 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
 .ekleme-satiri-2 {
   display: flex;
   gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.ekleme-satiri-2 > * {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .ekleme-satiri-2 button {
   padding: 10px 16px;
@@ -8187,6 +8195,23 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
   gap: 6px;
   flex-wrap: wrap;
   align-items: center;
+  width: 100%;
+}
+.finans-panel-gizle-btn {
+  margin-left: auto;
+}
+.finans-panel-govde {
+  padding: 16px 18px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.finans-panel-govde input,
+.finans-panel-govde select,
+.finans-panel-govde textarea {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .finans-tek-satir-strip::-webkit-scrollbar {
   display: none;
@@ -8200,6 +8225,60 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
   flex-wrap: wrap;
   gap: 8px;
 }
+.finans-kart {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: clip;
+}
+.finans-duzenle-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.finans-duzenle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.finans-duzenle-grid > * {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.finans-duzenle-form input,
+.finans-duzenle-form select,
+.finans-duzenle-form textarea {
+  min-width: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  text-overflow: ellipsis;
+}
+.finans-duzenle-form input[type="date"] {
+  display: block;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.finans-duzenle-belge-butonlar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+.finans-duzenle-belge-butonlar > * {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.finans-uzun-etiket {
+  display: inline;
+}
 .finans-timeline-ray {
   position: relative;
   padding-left: 24px;
@@ -8208,6 +8287,13 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.finans-timeline-ray > div {
+  min-width: 0;
+  max-width: 100%;
 }
 .finans-timeline-nokta {
   position: absolute;
@@ -8326,28 +8412,69 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
     font-size: 11.5px !important;
   }
   .finans-tek-satir-strip {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+    gap: 6px;
     width: 100%;
-    padding-bottom: 2px;
+    overflow: visible;
+    padding-bottom: 0;
   }
   .finans-tek-satir-strip > button {
-    flex-shrink: 0;
+    width: 100%;
+    min-width: 0;
     white-space: nowrap;
-    padding: 6px 10px !important;
-    font-size: 12px !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 7px 6px !important;
+    font-size: 11.5px !important;
+    text-align: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+  }
+  .finans-uzun-etiket {
+    display: none;
   }
   .finans-panel-ust {
-    padding: 9px 10px;
-    flex-wrap: nowrap;
+    padding: 8px 10px;
+    flex-direction: column;
+    align-items: stretch;
     gap: 6px;
   }
   .finans-panel-gizle-btn {
-    flex-shrink: 0;
-    padding: 6px 8px !important;
+    margin-left: 0;
+    width: 100%;
+    padding: 7px 6px !important;
+    font-size: 11.5px !important;
+    text-align: center;
+  }
+  .finans-panel-govde {
+    padding: 12px 10px;
+  }
+  .finans-kart {
+    padding: 10px 11px !important;
+  }
+  .finans-duzenle-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .finans-duzenle-belge-butonlar > * {
+    padding: 7px 4px !important;
     font-size: 11px !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kart .ekleme-satiri-2 {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kart input,
+  .kart select,
+  .kart textarea {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
   }
   .finans-timeline-ray {
     padding-left: 13px;
