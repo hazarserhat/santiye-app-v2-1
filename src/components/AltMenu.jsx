@@ -114,15 +114,6 @@ export default function AltMenu() {
       izinli: true
     },
     { 
-      yol: '/sevkiyat-planlama', 
-      etiket: 'Sevkiyat Planlama & Kabul', 
-      aciklama: 'Planlanan sevkiyatlar ve gelen malzeme kabulleri', 
-      simge: '🚚', 
-      renk: '#059669',
-      bg: '#d1fae5',
-      izinli: true
-    },
-    { 
       yol: '/saha-cep-cetveli', 
       etiket: 'Saha Cep Cetveli', 
       aciklama: 'Hızlı pratik inşaat hesaplayıcıları', 

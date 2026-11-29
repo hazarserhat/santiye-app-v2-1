@@ -32,8 +32,6 @@ const AnlasmaPlanlama = lazy(() => import('./pages/yonetim/AnlasmaPlanlama'))
 const MalikKordinasyon = lazy(() => import('./pages/yonetim/MalikKordinasyon'))
 const MakineHafriyat = lazy(() => import('./pages/MakineHafriyat'))
 const BetonDokumu = lazy(() => import('./pages/BetonDokumu'))
-const SevkiyatKabul = lazy(() => import('./pages/SevkiyatKabul'))
-const SevkiyatPlanlama = lazy(() => import('./pages/SevkiyatPlanlama'))
 const SahaCepCetveli = lazy(() => import('./pages/SahaCepCetveli'))
 const Operasyon = lazy(() => import('./pages/Operasyon'))
 const Danismanliklar = lazy(() => import('./pages/Danismanliklar'))
@@ -118,8 +116,8 @@ function IcerikAlani() {
               <Route path="/gunluk-rapor" element={<GunlukRapor />} />
               <Route path="/makine-hafriyat" element={<MakineHafriyat />} />
               <Route path="/beton-dokumu" element={<BetonDokumu />} />
-              <Route path="/sevkiyat-kabul" element={<SevkiyatKabul />} />
-              <Route path="/sevkiyat-planlama" element={<SevkiyatPlanlama />} />
+              <Route path="/sevkiyat-kabul" element={<Navigate to="/muhasebe?sekme=siparis" replace />} />
+              <Route path="/sevkiyat-planlama" element={<Navigate to="/muhasebe?sekme=siparis" replace />} />
               <Route path="/saha-cep-cetveli" element={<SahaCepCetveli />} />
               <Route path="/operasyon" element={<Operasyon />} />
               <Route path="/saha-operasyonlari" element={<Operasyon />} />

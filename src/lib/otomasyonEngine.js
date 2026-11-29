@@ -1126,12 +1126,15 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
     }
   }
 
-  // 7) MAL SİPARİŞİ (MUHASEBE BİLGİLENDİRME)
+  // 7) MAL SİPARİŞİ & SEVKİYAT (MUHASEBE)
   if (hedef === 'mal_siparis') {
     const mevcut = await operasyonVerisiYukle(KEY_MUHASEBE_SIPARISLER, [])
+    const malzemeMetin = String(v.malzeme || kayit.ozet || '').trim()
+    const betonMu = normTr(malzemeMetin).includes('beton')
     const yeni = {
-      id: `sip-${Date.now()}`,
-      malzeme: String(v.malzeme || kayit.ozet || '').trim(),
+      id: `${betonMu ? 'beton' : 'sip'}-${Date.now()}`,
+      kayitTuru: betonMu ? 'beton' : 'malzeme',
+      malzeme: malzemeMetin,
       tedarikci: String(v.tedarikci || 'Belirtilmedi').trim(),
       santiyeId: santiye?.id || '',
       santiyeAd: santiye?.ad || v.santiyeAd || 'Genel',
@@ -1141,6 +1144,11 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       tutar: sayiOku(v.tutar),
       odemeSekli: String(v.odemeSekli || '').trim(),
       notMetni: String(v.notMetni || '').trim(),
+      siparisVerildi: true,
+      teslimAlindi: false,
+      muhasebelesti: false,
+      teslimEksikVar: false,
+      teslimEksikDetay: '',
       belgeler: kayit.belgeUrl ? [{ url: kayit.belgeUrl, ad: 'Sipariş Belgesi' }] : [],
       durum: 'bekliyor',
       ekleyen,
@@ -1148,7 +1156,7 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
     }
     await operasyonVerisiKaydet(KEY_MUHASEBE_SIPARISLER, [yeni, ...(Array.isArray(mevcut) ? mevcut : [])])
     return {
-      mesaj: `Muhasebe → Mal Siparişleri listesine eklendi (${yeni.malzeme} — ${yeni.tedarikci})`,
+      mesaj: `Muhasebe → Sipariş & Sevkiyat listesine eklendi (${yeni.malzeme} — ${yeni.tedarikci})`,
       kayitId: yeni.id,
     }
   }
