@@ -160,7 +160,7 @@ export default function Muhasebe() {
     telefon: '',
     taseronAd: '',
     santiyeId: '',
-    islemTuru: 'giris', // 'giris' | 'cikis' | 'aktif'
+    islemTuru: 'giris', // 'giris' | 'cikis'
     girisTarihi: bugun(),
     cikisTarihi: '',
     gosterilecekGun: '30',
@@ -453,7 +453,7 @@ export default function Muhasebe() {
   }
 
   const calisanPaylas = (c) => {
-    const turYazi = c.islemTuru === 'giris' ? 'SGK GİRİŞ' : c.islemTuru === 'cikis' ? 'SGK ÇIKIŞ' : 'AKTİF ÇALIŞAN'
+    const turYazi = c.islemTuru === 'cikis' ? 'SGK ÇIKIŞ' : 'SGK GİRİŞ'
     const satirlar = [
       `👷 *${turYazi} BİLDİRİMİ*`,
       `• Ad Soyad: ${c.adSoyad}`,
@@ -1159,7 +1159,6 @@ export default function Muhasebe() {
                       <select value={cForm.islemTuru} onChange={(e) => setCForm({ ...cForm, islemTuru: e.target.value })} style={{ width: '100%' }}>
                         <option value="giris">🟢 SGK Giriş Başlat</option>
                         <option value="cikis">🔴 SGK Çıkış Yap</option>
-                        <option value="aktif">📋 Aktif Çalışan / Gün Bildirimi</option>
                       </select>
                     </div>
 
@@ -1287,11 +1286,9 @@ export default function Muhasebe() {
                     Henüz çalışan / SGK bildirimi bulunmuyor.
                   </div>
                 ) : filtreliCalisanlar.map((c) => {
-                  const turStil = c.islemTuru === 'giris'
-                    ? { etiket: '🟢 SGK GİRİŞ', bg: '#ECFDF5', color: '#047857', border: '#A7F3D0' }
-                    : c.islemTuru === 'cikis'
-                      ? { etiket: '🔴 SGK ÇIKIŞ', bg: '#FEF2F2', color: '#B91C1C', border: '#FECACA' }
-                      : { etiket: '📋 AKTİF / GÜN', bg: '#EFF6FF', color: '#1D4ED8', border: '#BFDBFE' }
+                  const turStil = c.islemTuru === 'cikis'
+                    ? { etiket: '🔴 SGK ÇIKIŞ', bg: '#FEF2F2', color: '#B91C1C', border: '#FECACA' }
+                    : { etiket: '🟢 SGK GİRİŞ', bg: '#ECFDF5', color: '#047857', border: '#A7F3D0' }
                   return (
                     <div key={c.id} style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderLeft: `4px solid ${turStil.color}`, borderRadius: 14, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -1370,7 +1367,7 @@ export default function Muhasebe() {
                                 telefon: c.telefon || '',
                                 taseronAd: c.taseronAd || '',
                                 santiyeId: c.santiyeId || '',
-                                islemTuru: c.islemTuru || 'giris',
+                                islemTuru: c.islemTuru === 'cikis' ? 'cikis' : 'giris',
                                 girisTarihi: c.girisTarihi || '',
                                 cikisTarihi: c.cikisTarihi || '',
                                 gosterilecekGun: c.gosterilecekGun || '',
