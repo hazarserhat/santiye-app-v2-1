@@ -1071,10 +1071,6 @@ export default function Finans() {
     if (item.kaynak === 'virman') setKasaIslemleri((p) => p.map((x) => x.id === item.ham.id ? { ...x, muhasebe_paylasim: yeniDeger } : x))
   }
 
-  const muhasebeToggle = async (item) => {
-    await muhasebeDurumAyarla(item, !item.muhasebePaylasim)
-  }
-
   const whatsappPaylasimiKaydet = async (item, grup = null) => {
     const hedefGrupId = grup?.id || 'muhasebe'
     const muhasebeSayar = grup ? Boolean(grup.muhasebeSayar) : true
@@ -1700,8 +1696,9 @@ export default function Finans() {
         return (item.hesapBilgisi || '').toLocaleLowerCase('tr-TR').includes(filtreOdemeYontemi.toLocaleLowerCase('tr-TR'))
       })
       .filter((item) => {
-        if (filtreMuhasebe === 'paylasildi') return item.muhasebePaylasim
-        if (filtreMuhasebe === 'paylasilmadi') return !item.muhasebePaylasim
+        const paylasildiMi = item.muhasebePaylasim || muhasebeGrupSayisiGetir(paylasimSayaclari, item.key, wpGruplar) > 0
+        if (filtreMuhasebe === 'paylasildi') return paylasildiMi
+        if (filtreMuhasebe === 'paylasilmadi') return !paylasildiMi
         return true
       })
       .filter((item) => {
@@ -1736,7 +1733,7 @@ export default function Finans() {
         const cmp = (b.tarih || '').localeCompare(a.tarih || '')
         return cmp !== 0 ? cmp : tB - tA
       })
-  }, [birlesikTimeline, filtreTip, filtreSantiye, filtreOdemeYontemi, filtreMuhasebe, filtreBaslangic, filtreBitis, filtreArama, filtreSiralama, yasinCicenSantiye])
+  }, [birlesikTimeline, filtreTip, filtreSantiye, filtreOdemeYontemi, filtreMuhasebe, filtreBaslangic, filtreBitis, filtreArama, filtreSiralama, yasinCicenSantiye, paylasimSayaclari, wpGruplar])
 
   const aktifFiltreSayisi = [
     filtreTip !== 'hepsi',
@@ -3372,55 +3369,18 @@ export default function Finans() {
 
                                 {/* Kart Alt Aksiyon Çubuğu */}
                                 <div className="finans-aksiyon-bar">
-                                  {/* Satır 1 (Mobilde Yarı Yarıya): Paylaşıldı/Paylaşılmadı + Grup Seçimli Paylaş (WhatsApp Sayacı) */}
+                                  {/* Satır 1: Tek Buton — Grup Seçimli Paylaşım & Paylaşım Sayacı */}
                                   {(() => {
                                     const muhasebeWpSayi = muhasebeGrupSayisiGetir(paylasimSayaclari, item.key, wpGruplar)
                                     const grupOzeti = paylasimGrupOzetGetir(paylasimSayaclari, item.key, wpGruplar)
                                     const digerWpSayi = grupOzeti.filter((g) => !g.muhasebeSayar).reduce((t, g) => t + g.count, 0)
+                                    const paylasildiMi = muhasebeWpSayi > 0 || item.muhasebePaylasim
                                     const ozetMetin = grupOzeti.length > 0
                                       ? grupOzeti.map((g) => `${g.ikon || '💬'} ${g.ad}: ${g.count}x`).join(' • ')
                                       : 'WhatsApp grubu seçerek paylaş'
                                     return (
                                   <div className="finans-aksiyon-ust">
-                                    {item.kaynak !== 'danismanlik' ? (
-                                      <button
-                                        type="button"
-                                        className="finans-muhasebe-btn"
-                                        onClick={() => muhasebeToggle(item)}
-                                        title={ozetMetin}
-                                        style={{
-                                          padding: '6px 12px',
-                                          borderRadius: 9,
-                                          border: item.muhasebePaylasim ? '1.5px solid #047857' : '1.5px solid #F59E0B',
-                                          background: item.muhasebePaylasim ? '#059669' : '#FFFBEB',
-                                          color: item.muhasebePaylasim ? '#FFFFFF' : '#B45309',
-                                          boxShadow: item.muhasebePaylasim
-                                            ? '0 2px 6px rgba(5, 150, 105, 0.28)'
-                                            : '0 1px 3px rgba(245, 158, 11, 0.18)',
-                                          fontSize: 12,
-                                          fontWeight: 800,
-                                          cursor: 'pointer',
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          justifyContent: 'center',
-                                          gap: 5
-                                        }}
-                                      >
-                                        <span>{item.muhasebePaylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
-                                        {muhasebeWpSayi > 0 && (
-                                          <span style={{
-                                            fontSize: 10.5,
-                                            fontWeight: 800,
-                                            padding: '1px 6px',
-                                            borderRadius: 999,
-                                            background: item.muhasebePaylasim ? 'rgba(255,255,255,0.22)' : '#FEF3C7',
-                                            color: item.muhasebePaylasim ? '#FFFFFF' : '#92400E',
-                                          }}>
-                                            📊 {muhasebeWpSayi}
-                                          </span>
-                                        )}
-                                      </button>
-                                    ) : (
+                                    {item.kaynak === 'danismanlik' && (
                                       <button
                                         type="button"
                                         className="finans-muhasebe-btn"
@@ -3452,26 +3412,30 @@ export default function Finans() {
                                         title={ozetMetin}
                                         style={{
                                           width: '100%',
-                                          padding: '6px 12px',
+                                          padding: '7px 12px',
                                           borderRadius: 9,
-                                          border: paylasModalItem?.key === item.key ? '1.5px solid #0284C7' : (muhasebeWpSayi > 0 ? '1px solid #86EFAC' : '1px solid #CBD5E1'),
-                                          background: paylasModalItem?.key === item.key ? '#E0F2FE' : (muhasebeWpSayi > 0 ? '#F0FDF4' : '#F8FAFC'),
-                                          color: muhasebeWpSayi > 0 ? '#166534' : '#0F172A',
+                                          border: paylasModalItem?.key === item.key
+                                            ? '1.5px solid #0284C7'
+                                            : (paylasildiMi ? '1.5px solid #059669' : '1px solid #CBD5E1'),
+                                          background: paylasModalItem?.key === item.key
+                                            ? '#E0F2FE'
+                                            : (paylasildiMi ? '#ECFDF5' : '#F8FAFC'),
+                                          color: paylasildiMi ? '#065F46' : '#0F172A',
                                           fontSize: 12,
                                           fontWeight: 700,
                                           cursor: 'pointer',
                                           display: 'inline-flex',
                                           alignItems: 'center',
                                           justifyContent: 'center',
-                                          gap: 5
+                                          gap: 6
                                         }}
                                       >
-                                        <span>📤 Paylaş</span>
+                                        <span>{paylasildiMi ? '✅ Paylaşıldı • 📤 Paylaş' : '📤 WhatsApp ile Paylaş'}</span>
                                         {muhasebeWpSayi > 0 && (
                                           <span style={{
                                             fontSize: 10.5,
                                             fontWeight: 800,
-                                            padding: '1px 6px',
+                                            padding: '1px 7px',
                                             borderRadius: 999,
                                             background: '#25D366',
                                             color: '#FFFFFF',

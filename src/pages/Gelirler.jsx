@@ -1025,36 +1025,39 @@ export default function Gelirler() {
                       </div>
                     )}
 
-                    {/* Muhasebe Paylaşım Kutucuğu & Grup Bazlı WhatsApp Sayacı */}
+                    {/* Grup Bazlı WhatsApp Paylaşım & Sayacı */}
                     {(() => {
                       const wpSayi = muhasebeGrupSayisiGetir(paylasimSayaclari, `gelir-${g.id}`, wpGruplar)
                       const grupOzeti = paylasimGrupOzetGetir(paylasimSayaclari, `gelir-${g.id}`, wpGruplar)
+                      const paylasildiMi = wpSayi > 0 || !!g.muhasebe_paylasim
                       const ozetMetin = grupOzeti.length > 0
                         ? grupOzeti.map((gr) => `${gr.ikon || '💬'} ${gr.ad}: ${gr.count}x`).join(' • ')
                         : 'WhatsApp grubu seçerek paylaş'
                       return (
-                        <>
-                          <label title={ozetMetin} style={{
-                            display: 'flex', alignItems: 'center', gap: 8, marginTop: 10,
-                            padding: '7px 10px', borderRadius: 6,
-                            background: g.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
-                            border: `1px solid ${g.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
-                            cursor: 'pointer', userSelect: 'none', fontSize: 12, fontWeight: 600,
-                            color: g.muhasebe_paylasim ? '#2E7D32' : '#F57F17',
-                          }}>
-                            <input type="checkbox" checked={!!g.muhasebe_paylasim} onChange={(e) => muhasebePaylasimGuncelle(g.id, e.target.checked)} style={{ width: 16, height: 16, cursor: 'pointer', accentColor: '#4CAF50' }} />
-                            <span>{g.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
-                            {wpSayi > 0 && (
-                              <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
-                                📊 {wpSayi} kez
-                              </span>
-                            )}
-                          </label>
-
-                          <button onClick={() => setPaylasModalKayit(g)} title={ozetMetin} style={{ marginTop: 6, width: '100%', padding: '8px 12px', background: '#25D366', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                            💬 WhatsApp ile Paylaş{wpSayi > 0 ? ` (${wpSayi})` : ''}
-                          </button>
-                        </>
+                        <button
+                          onClick={() => setPaylasModalKayit(g)}
+                          title={ozetMetin}
+                          style={{
+                            marginTop: 10,
+                            width: '100%',
+                            padding: '8px 12px',
+                            background: paylasildiMi ? '#15803D' : '#25D366',
+                            color: '#fff',
+                            border: 'none',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            fontSize: 12,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 6,
+                          }}
+                        >
+                          {paylasildiMi
+                            ? `✅ Paylaşıldı${wpSayi > 0 ? ` (${wpSayi}x)` : ''} • 💬 Tekrar Paylaş`
+                            : '💬 WhatsApp ile Paylaş'}
+                        </button>
                       )
                     })()}
                   </>

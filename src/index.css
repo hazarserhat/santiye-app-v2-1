@@ -8285,10 +8285,13 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
   border-top: 1px solid #F1F5F9;
 }
 .finans-aksiyon-ust {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
   gap: 8px;
   width: 100%;
+}
+.finans-aksiyon-ust > * {
+  flex: 1;
+  min-width: 0;
 }
 .finans-aksiyon-alt {
   display: flex;

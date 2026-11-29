@@ -1061,53 +1061,34 @@ export default function Masraflar() {
                       </div>
                     )}
     
-                    {/* Muhasebe Paylaşım Kutucuğu & Grup Bazlı WhatsApp Sayacı */}
+                    {/* Grup Bazlı WhatsApp Paylaşım & Sayacı */}
                     {(() => {
                       const wpSayi = muhasebeGrupSayisiGetir(paylasimSayaclari, `gider-${m.id}`, wpGruplar)
                       const grupOzeti = paylasimGrupOzetGetir(paylasimSayaclari, `gider-${m.id}`, wpGruplar)
+                      const paylasildiMi = wpSayi > 0 || !!m.muhasebe_paylasim
                       const ozetMetin = grupOzeti.length > 0
                         ? grupOzeti.map((g) => `${g.ikon || '💬'} ${g.ad}: ${g.count}x`).join(' • ')
                         : 'WhatsApp grubu seçerek paylaş'
                       return (
-                        <>
-                          <label title={ozetMetin} style={{
+                        <button
+                          className="ekle-buton-genis"
+                          onClick={() => setPaylasModalKayit(m)}
+                          title={ozetMetin}
+                          style={{
+                            marginTop: 10,
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 8,
-                            marginTop: 10,
-                            padding: '7px 10px',
-                            borderRadius: 6,
-                            background: m.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
-                            border: `1px solid ${m.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
-                            cursor: 'pointer',
+                            justifyContent: 'center',
+                            gap: 6,
+                            background: paylasildiMi ? '#15803D' : '#25D366',
+                            color: '#fff',
                             fontSize: 12,
-                            fontWeight: 600,
-                            color: m.muhasebe_paylasim ? '#0B6B41' : '#F57F17',
-                            transition: 'all 0.2s'
-                          }}>
-                            <input
-                              type="checkbox"
-                              checked={m.muhasebe_paylasim || false}
-                              onChange={(e) => muhasebePaylasimGuncelle(m.id, e.target.checked)}
-                              style={{ accentColor: '#4CAF50', width: 16, height: 16 }}
-                            />
-                            <span>{m.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
-                            {wpSayi > 0 && (
-                              <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
-                                📊 {wpSayi} kez
-                              </span>
-                            )}
-                          </label>
-          
-                          <button
-                            className="ekle-buton-genis"
-                            onClick={() => setPaylasModalKayit(m)}
-                            title={ozetMetin}
-                            style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#25D366', color: '#fff', fontSize: 12 }}
-                          >
-                            💬 WhatsApp ile Paylaş{wpSayi > 0 ? ` (${wpSayi})` : ''}
-                          </button>
-                        </>
+                          }}
+                        >
+                          {paylasildiMi
+                            ? `✅ Paylaşıldı${wpSayi > 0 ? ` (${wpSayi}x)` : ''} • 💬 Tekrar Paylaş`
+                            : '💬 WhatsApp ile Paylaş'}
+                        </button>
                       )
                     })()}
                   </>
