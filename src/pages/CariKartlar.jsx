@@ -618,7 +618,11 @@ export default function CariKartlar() {
               tutar: harcama,
               harcama_tarihi: r.tarih || '',
               kayit_tarihi: r.kayit_tarihi || r.tarih || '',
-              aciklama: [r.odeme_kaynagi ? `Kaynak: ${r.odeme_kaynagi}` : '', r.not_metni || ''].filter(Boolean).join(' • '),
+              aciklama: [
+                r.ucuncu_kisi_bilgi ? `Fiilen Alan (3. Kişi): ${r.ucuncu_kisi_bilgi}` : '',
+                r.odeme_kaynagi ? `Kaynak: ${r.odeme_kaynagi}` : '',
+                r.not_metni || ''
+              ].filter(Boolean).join(' • '),
               fotograf_url: r.belge_url || null,
               santiyeler: { ad: `💼 ${proje.ad}` },
               masraf_kategorileri: { ad: r.mahsup_taseron_adina ? 'Taşeron Adına Mahsup' : 'Danışmanlık Ödemesi' },

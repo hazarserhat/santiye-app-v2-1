@@ -130,6 +130,7 @@ const tarihGunAnahtari = (isoStr) => {
 
 const INPUT_STIL = {
   width: '100%',
+  height: 40,
   minHeight: 40,
   padding: '8px 10px',
   borderRadius: 10,
@@ -251,6 +252,7 @@ export default function Finans() {
   const [ycManuelImalat, setYcManuelImalat] = useState('')
   const [ycMahsupMu, setYcMahsupMu] = useState(true)
   const [ycFiilenOdenen, setYcFiilenOdenen] = useState('')
+  const [ycUcuncuKisi, setYcUcuncuKisi] = useState('')
   const [ycCariId, setYcCariId] = useState(null)
   const [ycTablodaGizli, setYcTablodaGizli] = useState(false)
 
@@ -953,6 +955,7 @@ export default function Finans() {
       : null
     const finalImalatAd = seciliImalat ? seciliImalat.is_kalemi : manuelImalatTemiz
     const odenenAdTemiz = isHarcamaModu ? ycFiilenOdenen.trim() : ''
+    const ucuncuKisiTemiz = (isHarcamaModu && ycTablodaGizli && ycMahsupMu) ? ycUcuncuKisi.trim() : ''
     let finalYcCariId = isHarcamaModu ? (ycCariId || null) : null
     if (isHarcamaModu && odenenAdTemiz && !finalYcCariId) {
       finalYcCariId = await cariBulVeyaOlustur(odenenAdTemiz, null)
@@ -976,8 +979,9 @@ export default function Finans() {
       bagli_imalat_id: seciliImalat ? seciliImalat.id : '',
       bagli_imalat_ad: finalImalatAd,
       bagli_taseron_ad: seciliImalat ? (seciliImalat.firma_kisi || '') : '',
-      mahsup_taseron_adina: Boolean(isHarcamaModu && ycTablodaGizli && finalImalatAd && ycMahsupMu),
+      mahsup_taseron_adina: Boolean(isHarcamaModu && ycTablodaGizli && ycMahsupMu && (finalImalatAd || ucuncuKisiTemiz || odenenAdTemiz)),
       fiilen_odenen_kisi: odenenAdTemiz,
+      ucuncu_kisi_bilgi: ucuncuKisiTemiz,
       cari_id: finalYcCariId,
       tabloda_gizli: Boolean(isHarcamaModu && ycTablodaGizli),
       kayit_tarihi: new Date().toISOString()
@@ -1000,6 +1004,7 @@ export default function Finans() {
     setYcManuelImalat('')
     setYcMahsupMu(true)
     setYcFiilenOdenen('')
+    setYcUcuncuKisi('')
     setYcCariId(null)
     setYcTablodaGizli(false)
     setYcTarih(bugun())
@@ -1395,7 +1400,7 @@ export default function Finans() {
   }
 
   const paylasMetniOlustur = (item, linkDahil = true) => {
-    if (item.kaynak === 'danismanlik' && (item.ham?.bagli_imalat_id || item.ham?.bagli_imalat_ad || item.ham?.mahsup_taseron_adina)) {
+    if (item.kaynak === 'danismanlik' && (item.ham?.bagli_imalat_id || item.ham?.bagli_imalat_ad || item.ham?.ucuncu_kisi_bilgi || item.ham?.mahsup_taseron_adina)) {
       const projeId = item.projeId || aktifYcProje.id
       const projeImalatlar = danismanlikVeri?.imalatKayitlar?.[projeId] || []
       const projeCariler = danismanlikVeri?.cariKayitlar?.[projeId] || []
@@ -1690,11 +1695,12 @@ export default function Finans() {
           const projeImalatlar = danismanlikVeri?.imalatKayitlar?.[proje.id] || []
           const bagliImalat = r.bagli_imalat_id ? projeImalatlar.find((im) => im.id === r.bagli_imalat_id) || null : null
           const imalatOzeti = bagliImalat ? imalatHesapOzeti(bagliImalat, projeKayitlar) : null
-          const mahsupBilgi = (r.bagli_imalat_id || r.bagli_imalat_ad || r.mahsup_taseron_adina) ? {
+          const mahsupBilgi = (r.bagli_imalat_id || r.bagli_imalat_ad || r.ucuncu_kisi_bilgi || r.mahsup_taseron_adina) ? {
             isMahsup: Boolean(r.mahsup_taseron_adina),
-            imalatAd: bagliImalat?.is_kalemi || r.bagli_imalat_ad || 'Anlaşmalı İmalat',
+            imalatAd: bagliImalat?.is_kalemi || r.bagli_imalat_ad || '',
             taseronAd: bagliImalat?.firma_kisi || r.bagli_taseron_ad || '',
             fiilenOdenen: r.fiilen_odenen_kisi || '',
+            ucuncuKisi: r.ucuncu_kisi_bilgi || '',
             anlasmaTutari: imalatOzeti?.anlasmaTutari || 0,
             kalanBakiye: imalatOzeti?.kalanBakiye || 0,
             mahsupKesinti: imalatOzeti?.mahsupKesinti || 0
@@ -2688,32 +2694,33 @@ export default function Finans() {
                       </div>
                     )}
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginBottom: 10 }}>
+                    <div className="finans-form-satir-3">
                       <div>
-                        <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Tarih</label>
+                        <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4, whiteSpace: 'nowrap' }}>Tarih</label>
                         <input type="date" value={ycTarih} onChange={(e) => setYcTarih(e.target.value)} style={INPUT_STIL} />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Evrak / Fatura No</label>
-                        <input type="text" placeholder="Örn: Fatura No..." value={ycEvrakNo} onChange={(e) => setYcEvrakNo(e.target.value)} style={INPUT_STIL} />
                       </div>
                       {ycKategori !== 'mutabakat' && (
                         <div>
-                          <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Tutar (₺) *</label>
+                          <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4, whiteSpace: 'nowrap' }}>Tutar (₺) *</label>
                           <input type="text" placeholder="0,00" value={ycTutar} onChange={(e) => setYcTutar(formatInputTutar(e.target.value))} onKeyDown={sadeceSayiTuslari} style={{ ...INPUT_STIL, fontWeight: 700, color: '#4338CA' }} required />
                         </div>
                       )}
                       <div>
-                        <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>İşlem Açıklaması *</label>
-                        <input type="text" placeholder={ycKategori === 'mutabakat' ? 'Mutabakat notu...' : 'Örn: Çatı nakliye ödemesi, kalıp işçiliği...'} value={ycAciklama} onChange={(e) => setYcAciklama(e.target.value)} style={INPUT_STIL} required={ycKategori !== 'mutabakat'} />
+                        <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4, whiteSpace: 'nowrap' }}>Evrak / Fatura No</label>
+                        <input type="text" placeholder="Örn: Fatura No..." value={ycEvrakNo} onChange={(e) => setYcEvrakNo(e.target.value)} style={INPUT_STIL} />
+                      </div>
+                    </div>
+
+                    <div className={(ycKategori === 'resmi_harcama' || ycKategori === 'gayriresmi_harcama') ? 'finans-form-satir-3' : ''} style={(ycKategori === 'resmi_harcama' || ycKategori === 'gayriresmi_harcama') ? undefined : { marginBottom: 10 }}>
+                      <div>
+                        <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4, whiteSpace: 'nowrap' }}>İşlem Açıklaması *</label>
+                        <input type="text" placeholder={ycKategori === 'mutabakat' ? 'Mutabakat notu...' : 'Örn: Çatı nakliye, kalıp işçiliği...'} value={ycAciklama} onChange={(e) => setYcAciklama(e.target.value)} style={INPUT_STIL} required={ycKategori !== 'mutabakat'} />
                       </div>
                       {(ycKategori === 'resmi_harcama' || ycKategori === 'gayriresmi_harcama') && (
                         <>
                           <div>
-                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
-                              {ycTablodaGizli && ycMahsupMu
-                                ? '👤 Parayı Fiilen Alan (Cari / Kişi)'
-                                : '👤 Ödemeyi Kime Yaptınız (Cari / Taşeron)'}
+                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              Ödenen Cari / Taşeron
                             </label>
                             <CariAramaSecici
                               deger={ycFiilenOdenen}
@@ -2721,11 +2728,11 @@ export default function Finans() {
                                 setYcFiilenOdenen(isim)
                                 setYcCariId(cid || null)
                               }}
-                              placeholder={ycTablodaGizli && ycMahsupMu ? 'Nakliyeci / firma ara veya yeni ekle...' : 'Taşeron / firma ara veya Cariler\'e ekle...'}
+                              placeholder="Cari / taşeron ara veya ekle..."
                             />
                           </div>
                           <div>
-                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ödeme Kaynağı (Kasa / Banka)</label>
+                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4, whiteSpace: 'nowrap' }}>Ödeme Kaynağı (Kasa / Banka)</label>
                             <select value={ycOdemeKaynagi} onChange={(e) => setYcOdemeKaynagi(e.target.value)} style={INPUT_STIL}>
                               <option value="">Seçiniz (Opsiyonel)...</option>
                               {DANISMANLIK_ODEME_KAYNAKLARI.map((k) => (
@@ -2737,9 +2744,9 @@ export default function Finans() {
                       )}
                     </div>
 
-                    {/* MÜŞTERİ TABLOSUNDA GÖSTERME (ANLAŞMA GEREĞİ / MANUEL İMALAT) */}
+                    {/* MÜŞTERİ TABLOSUNDA GÖSTERME (ANLAŞMA GEREĞİ / MANUEL İMALAT & 3. KİŞİ) */}
                     {(ycKategori === 'resmi_harcama' || ycKategori === 'gayriresmi_harcama') && (
-                      <div style={{ background: ycTablodaGizli ? '#FFFBEB' : '#F8FAFC', border: ycTablodaGizli ? '1.5px solid #F59E0B' : '1px solid #E2E8F0', borderRadius: 12, padding: '10px 12px', marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ background: ycTablodaGizli ? '#FFFBEB' : '#F8FAFC', border: ycTablodaGizli ? '1.5px solid #F59E0B' : '1px solid #E2E8F0', borderRadius: 12, padding: '10px 12px', marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
                         <label style={{
                           display: 'flex',
                           alignItems: 'flex-start',
@@ -2766,10 +2773,10 @@ export default function Finans() {
 
                         {ycTablodaGizli && (
                           <>
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingTop: 2 }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#B45309', cursor: 'pointer' }}>
                                 <input type="radio" name="ycMahsupRol" checked={ycMahsupMu} onChange={() => setYcMahsupMu(true)} />
-                                ⚡ Taşeron Adına Ödeme (Anlaşmadan düşülecek)
+                                ⚡ Taşeron Adına Başkasına Ödeme (Anlaşmadan düşülecek)
                               </label>
                               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#047857', cursor: 'pointer' }}>
                                 <input type="radio" name="ycMahsupRol" checked={!ycMahsupMu} onChange={() => setYcMahsupMu(false)} />
@@ -2777,19 +2784,33 @@ export default function Finans() {
                               </label>
                             </div>
 
-                            <div>
-                              <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 3 }}>
-                                {ycMahsupMu
-                                  ? '🔨 Hangi İmalat / Taşeron Adına (Manuel Yazın)'
-                                  : '🔨 İlgili İmalat / Neye Ait (Opsiyonel)'}
-                              </label>
-                              <input
-                                type="text"
-                                placeholder="Örn: Çatı İşleri (Ahmet Usta — 1.350.000 ₺ anlaşma)"
-                                value={ycManuelImalat}
-                                onChange={(e) => setYcManuelImalat(e.target.value)}
-                                style={INPUT_STIL}
-                              />
+                            <div className={ycMahsupMu ? 'finans-form-satir-2' : ''}>
+                              {ycMahsupMu && (
+                                <div>
+                                  <label style={{ fontSize: 11.5, fontWeight: 700, color: '#92400E', display: 'block', marginBottom: 4, whiteSpace: 'nowrap' }}>
+                                    👤 Parayı Fiilen Alan (3. Kişi / Firma Bilgisi)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    placeholder="Örn: Mehmet Nakliye — 0532... / Plaka..."
+                                    value={ycUcuncuKisi}
+                                    onChange={(e) => setYcUcuncuKisi(e.target.value)}
+                                    style={INPUT_STIL}
+                                  />
+                                </div>
+                              )}
+                              <div>
+                                <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4, whiteSpace: 'nowrap' }}>
+                                  🔨 İlgili İmalat / Neye Ait {ycMahsupMu ? '' : '(Opsiyonel)'}
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="Örn: Çatı İşleri (1.350.000 ₺ anlaşma)"
+                                  value={ycManuelImalat}
+                                  onChange={(e) => setYcManuelImalat(e.target.value)}
+                                  style={INPUT_STIL}
+                                />
+                              </div>
                             </div>
                           </>
                         )}
@@ -3456,10 +3477,22 @@ export default function Finans() {
                                         {item.mahsupBilgi && (
                                           <>
                                             <strong>
-                                              {item.mahsupBilgi.isMahsup ? '⚡ Taşeron Adına Mahsup:' : '🔨 Anlaşmalı İmalat:'}{' '}
-                                              {item.mahsupBilgi.imalatAd}
+                                              {item.mahsupBilgi.isMahsup ? '⚡ Taşeron Adına Mahsup' : '🔨 Anlaşmalı İmalat'}
+                                              {item.mahsupBilgi.imalatAd ? `: ${item.mahsupBilgi.imalatAd}` : ''}
                                               {item.mahsupBilgi.taseronAd ? ` (${item.mahsupBilgi.taseronAd})` : ''}
                                             </strong>
+                                            {item.mahsupBilgi.ucuncuKisi && (
+                                              <span style={{
+                                                background: '#FFFFFF',
+                                                border: '1px solid #FDE68A',
+                                                color: '#92400E',
+                                                padding: '1px 7px',
+                                                borderRadius: 999,
+                                                fontWeight: 700
+                                              }}>
+                                                👤 Fiilen Alan: {item.mahsupBilgi.ucuncuKisi}
+                                              </span>
+                                            )}
                                             {item.mahsupBilgi.anlasmaTutari > 0 && (
                                               <span style={{
                                                 background: '#FFFFFF',

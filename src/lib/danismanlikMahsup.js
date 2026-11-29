@@ -84,9 +84,11 @@ export function mahsupWhatsappMetniOlustur({
   const islemTurEtiket = isResmi ? 'Resmi Harcama' : 'Gayri Resmi Harcama'
   const isMahsup = Boolean(kayit.mahsup_taseron_adina)
 
-  const imalatAd = imalat?.is_kalemi || kayit.bagli_imalat_ad || 'Belirtilmedi'
-  const taseronAd = imalat?.firma_kisi || kayit.bagli_taseron_ad || ''
-  const imalatEtiket = taseronAd ? `${imalatAd} — ${taseronAd}` : imalatAd
+  const imalatAd = imalat?.is_kalemi || kayit.bagli_imalat_ad || ''
+  const taseronAd = imalat?.firma_kisi || kayit.bagli_taseron_ad || kayit.fiilen_odenen_kisi || ''
+  const imalatEtiket = imalatAd && taseronAd && !imalatAd.toLowerCase().includes(taseronAd.toLowerCase())
+    ? `${imalatAd} — ${taseronAd}`
+    : (imalatAd || taseronAd || 'Belirtilmedi')
 
   const satirlar = [
     isMahsup
@@ -96,7 +98,10 @@ export function mahsupWhatsappMetniOlustur({
     `📌 *İşlem Türü:* ${islemTurEtiket}`,
     kayit.odeme_kaynagi ? `💳 *Ödeme Kaynağı:* ${kayit.odeme_kaynagi}` : null,
     kayit.fiilen_odenen_kisi
-      ? `👤 *${isMahsup ? 'Parayı Fiilen Alan' : 'Ödenen Kişi / Firma'}:* ${kayit.fiilen_odenen_kisi}`
+      ? `🏢 *${isMahsup ? 'İlgili Taşeron / Cari' : 'Ödenen Cari / Taşeron'}:* ${kayit.fiilen_odenen_kisi}`
+      : null,
+    isMahsup && kayit.ucuncu_kisi_bilgi
+      ? `👤 *Parayı Fiilen Alan (3. Kişi):* ${kayit.ucuncu_kisi_bilgi}`
       : null,
     `💵 *Ödenen Tutar:* ${paraFormatla(tutar)} ₺`,
     `📅 *İşlem Tarihi:* ${tarihStr}`,
