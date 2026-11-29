@@ -2,9 +2,9 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { paraFormatla, formatInputTutar, temizleTutar, sadeceSayiTuslari } from '../lib/format'
+import CariAramaSecici from '../components/CariAramaSecici'
 import {
   DANISMANLIK_ODEME_KAYNAKLARI,
-  imalatAnlasmaTutariGetir,
   imalatHesapOzeti,
   mahsupWhatsappMetniOlustur
 } from '../lib/danismanlikMahsup'
@@ -104,6 +104,7 @@ export default function Danismanliklar() {
   const [yeniManuelImalat, setYeniManuelImalat] = useState('')
   const [yeniMahsupMu, setYeniMahsupMu] = useState(true)
   const [yeniFiilenOdenen, setYeniFiilenOdenen] = useState('')
+  const [yeniCariId, setYeniCariId] = useState(null)
   const [yeniTablodaGizli, setYeniTablodaGizli] = useState(false)
 
   // Düzenleme State'i (Cari)
@@ -475,6 +476,19 @@ export default function Danismanliklar() {
       ? aktifImalatListesi.find((im) => (im.is_kalemi || '').trim().toLocaleLowerCase('tr-TR') === manuelImalatTemiz.toLocaleLowerCase('tr-TR')) || null
       : null
     const finalImalatAd = seciliImalat ? seciliImalat.is_kalemi : manuelImalatTemiz
+    const odenenAdTemiz = isHarcamaModu ? yeniFiilenOdenen.trim() : ''
+    let finalCariId = isHarcamaModu ? (yeniCariId || null) : null
+    if (isHarcamaModu && odenenAdTemiz && !finalCariId) {
+      try {
+        const { data: eslesenler } = await supabase.from('taseronlar').select('id').ilike('ad', odenenAdTemiz).limit(1)
+        if (eslesenler?.length) {
+          finalCariId = eslesenler[0].id
+        } else {
+          const { data: yeniC } = await supabase.from('taseronlar').insert({ ad: odenenAdTemiz, sef_gorunur: true }).select('id').single()
+          if (yeniC) finalCariId = yeniC.id
+        }
+      } catch { /* ignore */ }
+    }
 
     const yeniKayit = {
       id: `yc-cari-${Date.now()}`,
@@ -496,7 +510,8 @@ export default function Danismanliklar() {
       bagli_imalat_ad: finalImalatAd,
       bagli_taseron_ad: seciliImalat ? (seciliImalat.firma_kisi || '') : '',
       mahsup_taseron_adina: Boolean(isHarcamaModu && yeniTablodaGizli && finalImalatAd && yeniMahsupMu),
-      fiilen_odenen_kisi: (isHarcamaModu && yeniTablodaGizli) ? yeniFiilenOdenen.trim() : '',
+      fiilen_odenen_kisi: odenenAdTemiz,
+      cari_id: finalCariId,
       tabloda_gizli: Boolean(isHarcamaModu && yeniTablodaGizli),
       kayit_tarihi: new Date().toISOString()
     }
@@ -520,6 +535,7 @@ export default function Danismanliklar() {
     setYeniManuelImalat('')
     setYeniMahsupMu(true)
     setYeniFiilenOdenen('')
+    setYeniCariId(null)
     setYeniTablodaGizli(false)
     setYukleniyor(false)
     setFormAcik(false)
@@ -2226,12 +2242,29 @@ export default function Danismanliklar() {
 
                   {(islemKategori === 'resmi_harcama' || islemKategori === 'gayriresmi_harcama') && (
                     <div style={{ gridColumn: '1 / -1', background: yeniTablodaGizli ? '#FFFBEB' : '#F8FAFC', border: yeniTablodaGizli ? '1.5px solid #F59E0B' : '1px solid #E2E8F0', borderRadius: 12, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div>
-                        <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>💳 Ödeme Kaynağı (Kasa / Banka)</label>
-                        <select value={yeniOdemeKaynagi} onChange={(e) => setYeniOdemeKaynagi(e.target.value)} style={ORTAK_INPUT_STIL}>
-                          <option value="">Seçiniz (Opsiyonel)...</option>
-                          {DANISMANLIK_ODEME_KAYNAKLARI.map((k) => <option key={k} value={k}>{k}</option>)}
-                        </select>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+                        <div>
+                          <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
+                            {yeniTablodaGizli && yeniMahsupMu
+                              ? '👤 Parayı Fiilen Alan (Cari / Kişi)'
+                              : '👤 Ödemeyi Kime Yaptınız (Cari / Taşeron)'}
+                          </label>
+                          <CariAramaSecici
+                            deger={yeniFiilenOdenen}
+                            onDegisti={(isim, cid) => {
+                              setYeniFiilenOdenen(isim)
+                              setYeniCariId(cid || null)
+                            }}
+                            placeholder={yeniTablodaGizli && yeniMahsupMu ? 'Nakliyeci / firma ara veya yeni ekle...' : 'Taşeron / firma ara veya Cariler\'e ekle...'}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>💳 Ödeme Kaynağı (Kasa / Banka)</label>
+                          <select value={yeniOdemeKaynagi} onChange={(e) => setYeniOdemeKaynagi(e.target.value)} style={ORTAK_INPUT_STIL}>
+                            <option value="">Seçiniz (Opsiyonel)...</option>
+                            {DANISMANLIK_ODEME_KAYNAKLARI.map((k) => <option key={k} value={k}>{k}</option>)}
+                          </select>
+                        </div>
                       </div>
 
                       <label style={{
@@ -2260,33 +2293,6 @@ export default function Danismanliklar() {
 
                       {yeniTablodaGizli && (
                         <>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
-                            <div>
-                              <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
-                                🔨 İlgili İmalat / Neye Ait
-                              </label>
-                              <input
-                                type="text"
-                                placeholder="Örn: Çatı İşleri (Ahmet Usta — 1.350.000 ₺ anlaşma)"
-                                value={yeniManuelImalat}
-                                onChange={(e) => setYeniManuelImalat(e.target.value)}
-                                style={ORTAK_INPUT_STIL}
-                              />
-                            </div>
-                            <div>
-                              <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
-                                👤 {yeniMahsupMu ? 'Parayı Fiilen Alan (Örn: Nakliyeci)' : 'Ödenen Kişi / Firma'}
-                              </label>
-                              <input
-                                type="text"
-                                placeholder={yeniMahsupMu ? 'Örn: Ahmet Nakliye' : 'Firma veya kişi adı...'}
-                                value={yeniFiilenOdenen}
-                                onChange={(e) => setYeniFiilenOdenen(e.target.value)}
-                                style={ORTAK_INPUT_STIL}
-                              />
-                            </div>
-                          </div>
-
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
                             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#B45309', cursor: 'pointer' }}>
                               <input type="radio" name="danMahsupRol" checked={yeniMahsupMu} onChange={() => setYeniMahsupMu(true)} />
@@ -2296,6 +2302,21 @@ export default function Danismanliklar() {
                               <input type="radio" name="danMahsupRol" checked={!yeniMahsupMu} onChange={() => setYeniMahsupMu(false)} />
                               ✅ Taşerona Direkt Ödeme
                             </label>
+                          </div>
+
+                          <div>
+                            <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
+                              {yeniMahsupMu
+                                ? '🔨 Hangi İmalat / Taşeron Adına (Manuel Yazın)'
+                                : '🔨 İlgili İmalat / Neye Ait (Opsiyonel)'}
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Örn: Çatı İşleri (Ahmet Usta — 1.350.000 ₺ anlaşma)"
+                              value={yeniManuelImalat}
+                              onChange={(e) => setYeniManuelImalat(e.target.value)}
+                              style={ORTAK_INPUT_STIL}
+                            />
                           </div>
                         </>
                       )}
@@ -2622,6 +2643,11 @@ export default function Danismanliklar() {
                           {r.evrak_no && (
                             <span style={{ display: 'block', fontSize: 10, color: '#64748B' }}>
                               Evrak: {r.evrak_no}
+                            </span>
+                          )}
+                          {r.fiilen_odenen_kisi && !(r.bagli_imalat_id || r.mahsup_taseron_adina) && (
+                            <span style={{ display: 'block', fontSize: 10.5, color: '#0F766E', fontWeight: 600 }}>
+                              👤 {r.fiilen_odenen_kisi}
                             </span>
                           )}
                           {(r.bagli_imalat_id || r.mahsup_taseron_adina) && (() => {

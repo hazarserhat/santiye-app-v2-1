@@ -592,7 +592,43 @@ export default function CariKartlar() {
       .select('*, santiyeler(ad), masraf_kategorileri(ad)')
       .eq('cari_id', id)
       .order('harcama_tarihi', { ascending: false })
-    setMasraflar(masrafData || [])
+
+    // Danışmanlık projelerinden bu cariye yapılan ödemeleri de Cari Kart ekstresine dahil et
+    let danismanlikMasraflar = []
+    try {
+      const { data: danRow } = await supabase
+        .from('sistem_ayarlari')
+        .select('deger')
+        .eq('anahtar', 'danismanlik_verileri_v1')
+        .maybeSingle()
+      const danVeri = danRow?.deger
+        ? JSON.parse(danRow.deger)
+        : JSON.parse(localStorage.getItem('danismanlik_verileri_v1') || 'null')
+      if (danVeri?.projeler && danVeri?.cariKayitlar) {
+        danVeri.projeler.forEach((proje) => {
+          const satirlar = danVeri.cariKayitlar[proje.id] || []
+          satirlar.forEach((r) => {
+            if (r.cari_id !== id) return
+            const harcama = (Number(r.resmi_harcama) || 0) + (Number(r.gayriresmi_harcama) || 0)
+            if (harcama <= 0) return
+            danismanlikMasraflar.push({
+              id: `dan-${proje.id}-${r.id}`,
+              cari_id: id,
+              baslik: `${r.gider_aciklama || 'Danışmanlık Ödemesi'}${r.bagli_imalat_ad ? ` (${r.bagli_imalat_ad})` : ''}`,
+              tutar: harcama,
+              harcama_tarihi: r.tarih || '',
+              kayit_tarihi: r.kayit_tarihi || r.tarih || '',
+              aciklama: [r.odeme_kaynagi ? `Kaynak: ${r.odeme_kaynagi}` : '', r.not_metni || ''].filter(Boolean).join(' • '),
+              fotograf_url: r.belge_url || null,
+              santiyeler: { ad: `💼 ${proje.ad}` },
+              masraf_kategorileri: { ad: r.mahsup_taseron_adina ? 'Taşeron Adına Mahsup' : 'Danışmanlık Ödemesi' },
+            })
+          })
+        })
+      }
+    } catch { /* ignore */ }
+
+    setMasraflar([...(masrafData || []), ...danismanlikMasraflar])
 
     const { data: cekData } = await supabase
       .from('cekler')

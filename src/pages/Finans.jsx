@@ -30,7 +30,6 @@ import {
 } from '../lib/paylasimSayac'
 import {
   DANISMANLIK_ODEME_KAYNAKLARI,
-  imalatAnlasmaTutariGetir,
   imalatHesapOzeti,
   mahsupWhatsappMetniOlustur
 } from '../lib/danismanlikMahsup'
@@ -252,6 +251,7 @@ export default function Finans() {
   const [ycManuelImalat, setYcManuelImalat] = useState('')
   const [ycMahsupMu, setYcMahsupMu] = useState(true)
   const [ycFiilenOdenen, setYcFiilenOdenen] = useState('')
+  const [ycCariId, setYcCariId] = useState(null)
   const [ycTablodaGizli, setYcTablodaGizli] = useState(false)
 
   // =========================================================
@@ -303,10 +303,6 @@ export default function Finans() {
 
   const aktifYcImalatlar = useMemo(() => {
     return danismanlikVeri?.imalatKayitlar?.[aktifYcProje.id] || []
-  }, [danismanlikVeri, aktifYcProje.id])
-
-  const aktifYcCariKayitlar = useMemo(() => {
-    return danismanlikVeri?.cariKayitlar?.[aktifYcProje.id] || []
   }, [danismanlikVeri, aktifYcProje.id])
 
   const seciliYontem = odemeYontemleri.find((o) => o.id === gOdemeYontemiId)
@@ -956,6 +952,11 @@ export default function Finans() {
       ? aktifYcImalatlar.find((im) => (im.is_kalemi || '').trim().toLocaleLowerCase('tr-TR') === manuelImalatTemiz.toLocaleLowerCase('tr-TR')) || null
       : null
     const finalImalatAd = seciliImalat ? seciliImalat.is_kalemi : manuelImalatTemiz
+    const odenenAdTemiz = isHarcamaModu ? ycFiilenOdenen.trim() : ''
+    let finalYcCariId = isHarcamaModu ? (ycCariId || null) : null
+    if (isHarcamaModu && odenenAdTemiz && !finalYcCariId) {
+      finalYcCariId = await cariBulVeyaOlustur(odenenAdTemiz, null)
+    }
     const yeniKayit = {
       id: `yc-cari-${Date.now()}`,
       sira: mevcutListe.length + 1,
@@ -976,7 +977,8 @@ export default function Finans() {
       bagli_imalat_ad: finalImalatAd,
       bagli_taseron_ad: seciliImalat ? (seciliImalat.firma_kisi || '') : '',
       mahsup_taseron_adina: Boolean(isHarcamaModu && ycTablodaGizli && finalImalatAd && ycMahsupMu),
-      fiilen_odenen_kisi: (isHarcamaModu && ycTablodaGizli) ? ycFiilenOdenen.trim() : '',
+      fiilen_odenen_kisi: odenenAdTemiz,
+      cari_id: finalYcCariId,
       tabloda_gizli: Boolean(isHarcamaModu && ycTablodaGizli),
       kayit_tarihi: new Date().toISOString()
     }
@@ -998,6 +1000,7 @@ export default function Finans() {
     setYcManuelImalat('')
     setYcMahsupMu(true)
     setYcFiilenOdenen('')
+    setYcCariId(null)
     setYcTablodaGizli(false)
     setYcTarih(bugun())
     setYukleniyor(false)
@@ -2705,15 +2708,32 @@ export default function Finans() {
                         <input type="text" placeholder={ycKategori === 'mutabakat' ? 'Mutabakat notu...' : 'Örn: Çatı nakliye ödemesi, kalıp işçiliği...'} value={ycAciklama} onChange={(e) => setYcAciklama(e.target.value)} style={INPUT_STIL} required={ycKategori !== 'mutabakat'} />
                       </div>
                       {(ycKategori === 'resmi_harcama' || ycKategori === 'gayriresmi_harcama') && (
-                        <div>
-                          <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ödeme Kaynağı (Kasa / Banka)</label>
-                          <select value={ycOdemeKaynagi} onChange={(e) => setYcOdemeKaynagi(e.target.value)} style={INPUT_STIL}>
-                            <option value="">Seçiniz (Opsiyonel)...</option>
-                            {DANISMANLIK_ODEME_KAYNAKLARI.map((k) => (
-                              <option key={k} value={k}>{k}</option>
-                            ))}
-                          </select>
-                        </div>
+                        <>
+                          <div>
+                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>
+                              {ycTablodaGizli && ycMahsupMu
+                                ? '👤 Parayı Fiilen Alan (Cari / Kişi)'
+                                : '👤 Ödemeyi Kime Yaptınız (Cari / Taşeron)'}
+                            </label>
+                            <CariAramaSecici
+                              deger={ycFiilenOdenen}
+                              onDegisti={(isim, cid) => {
+                                setYcFiilenOdenen(isim)
+                                setYcCariId(cid || null)
+                              }}
+                              placeholder={ycTablodaGizli && ycMahsupMu ? 'Nakliyeci / firma ara veya yeni ekle...' : 'Taşeron / firma ara veya Cariler\'e ekle...'}
+                            />
+                          </div>
+                          <div>
+                            <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ödeme Kaynağı (Kasa / Banka)</label>
+                            <select value={ycOdemeKaynagi} onChange={(e) => setYcOdemeKaynagi(e.target.value)} style={INPUT_STIL}>
+                              <option value="">Seçiniz (Opsiyonel)...</option>
+                              {DANISMANLIK_ODEME_KAYNAKLARI.map((k) => (
+                                <option key={k} value={k}>{k}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </>
                       )}
                     </div>
 
@@ -2746,34 +2766,6 @@ export default function Finans() {
 
                         {ycTablodaGizli && (
                           <>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-                              <div>
-                                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 3 }}>
-                                  🔨 İlgili İmalat / Neye Ait
-                                </label>
-                                <input
-                                  type="text"
-                                  placeholder="Örn: Çatı İşleri (Ahmet Usta — 1.350.000 ₺ anlaşma)"
-                                  value={ycManuelImalat}
-                                  onChange={(e) => setYcManuelImalat(e.target.value)}
-                                  style={INPUT_STIL}
-                                />
-                              </div>
-
-                              <div>
-                                <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 3 }}>
-                                  {ycMahsupMu ? '👤 Parayı Fiilen Alan (Örn: Nakliyeci)' : '👤 Ödenen Kişi / Firma'}
-                                </label>
-                                <input
-                                  type="text"
-                                  placeholder={ycMahsupMu ? 'Örn: Mehmet Nakliye' : 'Örn: Firma veya usta adı...'}
-                                  value={ycFiilenOdenen}
-                                  onChange={(e) => setYcFiilenOdenen(e.target.value)}
-                                  style={INPUT_STIL}
-                                />
-                              </div>
-                            </div>
-
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingTop: 2 }}>
                               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#B45309', cursor: 'pointer' }}>
                                 <input type="radio" name="ycMahsupRol" checked={ycMahsupMu} onChange={() => setYcMahsupMu(true)} />
@@ -2783,6 +2775,21 @@ export default function Finans() {
                                 <input type="radio" name="ycMahsupRol" checked={!ycMahsupMu} onChange={() => setYcMahsupMu(false)} />
                                 ✅ Taşerona Direkt Ödeme
                               </label>
+                            </div>
+
+                            <div>
+                              <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 3 }}>
+                                {ycMahsupMu
+                                  ? '🔨 Hangi İmalat / Taşeron Adına (Manuel Yazın)'
+                                  : '🔨 İlgili İmalat / Neye Ait (Opsiyonel)'}
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Örn: Çatı İşleri (Ahmet Usta — 1.350.000 ₺ anlaşma)"
+                                value={ycManuelImalat}
+                                onChange={(e) => setYcManuelImalat(e.target.value)}
+                                style={INPUT_STIL}
+                              />
                             </div>
                           </>
                         )}
