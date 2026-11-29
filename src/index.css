@@ -8372,11 +8372,12 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
 }
 .finans-aksiyon-ust {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   width: 100%;
 }
 .finans-aksiyon-ust > * {
-  flex: 1;
+  width: 100%;
   min-width: 0;
 }
 .finans-aksiyon-alt {
