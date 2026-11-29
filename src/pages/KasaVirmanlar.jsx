@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { paraFormatla, sadeceSayiTuslari, formatInputTutar, temizleTutar } from '../lib/format'
+import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
 
 const bugun = () => new Date().toISOString().slice(0, 10)
 
@@ -22,6 +23,7 @@ export default function KasaVirmanlar() {
   const [gelirler, setGelirler] = useState([])
   const [masraflar, setMasraflar] = useState([])
   const [kasaIslemleri, setKasaIslemleri] = useState([])
+  const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
   const [yukleniyor, setYukleniyor] = useState(false)
 
   // Form State
@@ -47,6 +49,7 @@ export default function KasaVirmanlar() {
   }, [])
 
   const verileriYukle = async () => {
+    paylasimSayaclariYukle().then((h) => setPaylasimSayaclari(h || {}))
     // 1. Ödeme yöntemlerini DB'den çek (Masraflarla ID eşleştirmek için)
     const { data: oData } = await supabase.from('odeme_yontemleri').select('*').order('sira')
     const dbGelen = oData || []
@@ -230,6 +233,10 @@ export default function KasaVirmanlar() {
 
     const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(metin)}`
     window.open(whatsappUrl, '_blank')
+    paylasimSayacArtir(`virman-${islem.id}`, profile?.ad_soyad || '').then((g) => setPaylasimSayaclari(g))
+    if (!islem.muhasebe_paylasim) {
+      muhasebePaylasimGuncelle(islem.id, true)
+    }
   }
 
   // Filtrelenmiş Kasa İşlemleri (Geçmiş Zaman Çizelgesi İçin)
@@ -420,11 +427,11 @@ export default function KasaVirmanlar() {
 
       {filtreAcik && (
         <div className="ekleme-kutusu" style={{ marginBottom: 15, background: '#fdfdfd' }}>
-          <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Muhasebe Paylaşım Durumu</p>
+          <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Paylaşım Durumu</p>
           <select value={filtreMuhasebe} onChange={(e) => setFiltreMuhasebe(e.target.value)} style={{ width: '100%', padding: 8, marginBottom: 10, borderRadius: 6 }}>
             <option value="hepsi">Tümü</option>
-            <option value="paylasildi">✓ Muhasebe ile Paylaşıldı</option>
-            <option value="paylasilmadi">⏳ Muhasebe ile Paylaşılmadı</option>
+            <option value="paylasildi">✅ Paylaşıldı</option>
+            <option value="paylasilmadi">⏳ Paylaşılmadı</option>
           </select>
 
           <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Kasa / Hesap Filtresi</p>
@@ -511,33 +518,45 @@ export default function KasaVirmanlar() {
               </div>
 
               <div style={{ borderTop: '1px solid #eee', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {/* Muhasebe Paylaşım Kutucuğu */}
-                <label style={{
-                  display: 'flex', alignItems: 'center', gap: 8,
-                  padding: '7px 10px', borderRadius: 6,
-                  background: islem.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
-                  border: `1px solid ${islem.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
-                  cursor: 'pointer', fontSize: 12, fontWeight: 600,
-                  color: islem.muhasebe_paylasim ? '#0B6B41' : '#F57F17',
-                  transition: 'all 0.2s'
-                }}>
-                  <input
-                    type="checkbox"
-                    checked={islem.muhasebe_paylasim || false}
-                    onChange={(e) => muhasebePaylasimGuncelle(islem.id, e.target.checked)}
-                    style={{ accentColor: '#4CAF50', width: 16, height: 16 }}
-                  />
-                  {islem.muhasebe_paylasim ? '✓ Muhasebeye gönderildi' : 'Muhasebe ile paylaşıldı mı?'}
-                </label>
+                {(() => {
+                  const wpSayi = paylasimAdetGetir(paylasimSayaclari, `virman-${islem.id}`)
+                  return (
+                    <>
+                      {/* Paylaşım Durumu & WhatsApp Sayacı */}
+                      <label style={{
+                        display: 'flex', alignItems: 'center', gap: 8,
+                        padding: '7px 10px', borderRadius: 6,
+                        background: islem.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
+                        border: `1px solid ${islem.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
+                        cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                        color: islem.muhasebe_paylasim ? '#0B6B41' : '#F57F17',
+                        transition: 'all 0.2s'
+                      }}>
+                        <input
+                          type="checkbox"
+                          checked={islem.muhasebe_paylasim || false}
+                          onChange={(e) => muhasebePaylasimGuncelle(islem.id, e.target.checked)}
+                          style={{ accentColor: '#4CAF50', width: 16, height: 16 }}
+                        />
+                        <span>{islem.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
+                        {wpSayi > 0 && (
+                          <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
+                            💬 {wpSayi} kez
+                          </span>
+                        )}
+                      </label>
 
-                {/* WhatsApp Paylaş */}
-                <button
-                  className="ekle-buton-genis"
-                  onClick={() => whatsappGorselliPaylas(islem)}
-                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#25D366', color: '#fff', fontSize: 12 }}
-                >
-                  💬 WhatsApp ile Paylaş
-                </button>
+                      {/* WhatsApp Paylaş */}
+                      <button
+                        className="ekle-buton-genis"
+                        onClick={() => whatsappGorselliPaylas(islem)}
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#25D366', color: '#fff', fontSize: 12 }}
+                      >
+                        💬 WhatsApp ile Paylaş{wpSayi > 0 ? ` (${wpSayi})` : ''}
+                      </button>
+                    </>
+                  )
+                })()}
               </div>
 
             </div>

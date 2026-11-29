@@ -4,6 +4,9 @@ import { useSite } from '../context/SiteContext'
 import { useAuth } from '../context/AuthContext'
 import { paraFormatla, sadeceSayiTuslari, formatInputTutar, temizleTutar } from '../lib/format'
 import CariAramaSecici from '../components/CariAramaSecici'
+import BelgeTarayici from '../components/BelgeTarayici'
+import MobilPanoYapistirModal from '../components/MobilPanoYapistirModal'
+import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
 import { uploadToGoogleDrive, moveToSilinenler, getGoogleDriveInlineImageUrl, getGoogleDriveViewUrl } from '../lib/googleDrive'
 
 const bugun = () => new Date().toISOString().slice(0, 10)
@@ -58,6 +61,9 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
   const [santiyeDagilimi, setSantiyeDagilimi] = useState([{ santiye_id: '', yuzde: '', miktar_gosterim: '' }])
   const [duzCokluSantiyeAcik, setDuzCokluSantiyeAcik] = useState(false)
   const [duzSantiyeDagilimi, setDuzSantiyeDagilimi] = useState([])
+  const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
+  const [tarayiciAcik, setTarayiciAcik] = useState(false)
+  const [panoModalAcik, setPanoModalAcik] = useState(false)
 
   useEffect(() => {
     const globalTutarNum = Number(temizleTutar(tutar)) || 0
@@ -152,23 +158,27 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
   }, [])
 
   const panodanYapistir = async () => {
-    try {
-      const clipboardItems = await navigator.clipboard.read()
-      for (const clipboardItem of clipboardItems) {
-        for (const type of clipboardItem.types) {
-          if (type.startsWith('image/')) {
-            const blob = await clipboardItem.getType(type)
-            const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
-            setBelge(file)
-            return
+    if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+      try {
+        const clipboardItems = await navigator.clipboard.read()
+        for (const clipboardItem of clipboardItems) {
+          for (const type of clipboardItem.types) {
+            if (type.startsWith('image/')) {
+              const blob = await clipboardItem.getType(type)
+              const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
+              setBelge(file)
+              return
+            }
           }
         }
+        setPanoModalAcik(true)
+        return
+      } catch {
+        setPanoModalAcik(true)
+        return
       }
-      alert('Panoda bir görsel bulunamadı.')
-    } catch (err) {
-      console.error(err)
-      alert('Panoya erişim sağlanamadı. (Cihazınız bu özelliği desteklemiyor veya izin reddedildi)')
     }
+    setPanoModalAcik(true)
   }
 
   const alinanCekleriYukle = async () => {
@@ -193,6 +203,7 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
   }
 
   const cekleriYukle = async () => {
+    paylasimSayaclariYukle().then((h) => setPaylasimSayaclari(h || {}))
     let query = supabase.from('cekler').select('*, santiyeler(ad), profiles(ad_soyad)').order('created_at', { ascending: false })
     const { data, error } = await query
     if (error) { alert('Çekler yüklenemedi: ' + error.message); return }
@@ -467,24 +478,38 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
         (c.aciklama ? `📝 *Not:* ${c.aciklama}` : '')
 
       // Mobilse: belge varsa dosya + metin birlikte paylaş
+      let paylasildi = false
       if (mobilCihaz() && c.belge_url && navigator.canShare) {
-        const response = await fetch(c.belge_url)
-        const blob = await response.blob()
-        const uzanti = blob.type.includes('pdf') ? 'pdf' : 'jpg'
-        const dosyaAdi = c.odeme_konusu ? `${c.odeme_konusu.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${uzanti}` : `cek_belgesi.${uzanti}`
-        const file = new File([blob], dosyaAdi, { type: blob.type })
-        if (navigator.canShare({ files: [file], text: metin })) {
-          await navigator.share({ title: 'Çek Belgesi', text: metin, files: [file] })
-          return
+        try {
+          const fetchUrl = getGoogleDriveInlineImageUrl(c.belge_url)
+          const response = await fetch(fetchUrl)
+          const blob = await response.blob()
+          const uzanti = blob.type.includes('pdf') ? 'pdf' : 'jpg'
+          const dosyaAdi = c.odeme_konusu ? `${c.odeme_konusu.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.${uzanti}` : `cek_belgesi.${uzanti}`
+          const file = new File([blob], dosyaAdi, { type: blob.type || 'image/jpeg' })
+          if (navigator.canShare({ files: [file], text: metin })) {
+            await navigator.share({ title: 'Çek Belgesi', text: metin, files: [file] })
+            paylasildi = true
+          }
+        } catch (fileErr) {
+          if (fileErr?.name === 'AbortError') throw fileErr
         }
       }
 
       // Masaüstü veya belge yoksa: metin + link olarak paylaş
-      const metinVeLink = metin + (c.belge_url ? `\n🔗 Belge: ${c.belge_url}` : '')
-      if (navigator.share) {
-        await navigator.share({ title: 'Çek Belgesi', text: metinVeLink })
-      } else {
-        window.open('https://wa.me/?text=' + encodeURIComponent(metinVeLink), '_blank')
+      if (!paylasildi) {
+        const metinVeLink = metin + (c.belge_url ? `\n🔗 Belge: ${c.belge_url}` : '')
+        if (navigator.share) {
+          await navigator.share({ title: 'Çek Belgesi', text: metinVeLink })
+        } else {
+          window.open('https://wa.me/?text=' + encodeURIComponent(metinVeLink), '_blank')
+        }
+      }
+
+      const guncel = await paylasimSayacArtir(`cek-${c.id}`, profile?.ad_soyad || '')
+      setPaylasimSayaclari(guncel)
+      if (!c.muhasebe_paylasim) {
+        await muhasebePaylasimGuncelle(c.id, true)
       }
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -771,15 +796,18 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
           )}
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <label className="dosya-buton" style={{ flex: 1 }}>
-              📎 {belge ? belge.name.slice(0, 22) : 'Fotoğraf / Belge Değiştir'}
-              <input type="file" accept="image/*,application/pdf" hidden onChange={(e) => setBelge(e.target.files[0])} />
+              🖼️ {belge ? belge.name.slice(0, 22) : 'Arşivden Seç'}
+              <input type="file" accept="image/*,application/pdf" hidden onChange={(e) => { setBelge(e.target.files[0]); e.target.value = '' }} />
             </label>
+            <button type="button" onClick={() => setTarayiciAcik(true)} style={{ padding: '8px 10px', background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4', borderRadius: 6, fontSize: 12.5, cursor: 'pointer', fontWeight: 700 }}>
+              📄 Belge Tara
+            </button>
             <button type="button" onClick={panodanYapistir} style={{ padding: '8px 12px', background: '#e6f0ff', color: '#0056b3', border: 'none', borderRadius: 6, fontSize: 13, cursor: 'pointer', fontWeight: 500 }}>
               📋 Yapıştır
             </button>
             {belge && (
-              <button onClick={() => setBelge(null)} style={{ padding: '6px 10px', background: '#ffe6e6', color: '#d9534f', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
-                ✕ Kaldır
+              <button type="button" onClick={() => setBelge(null)} style={{ padding: '6px 10px', background: '#ffe6e6', color: '#d9534f', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
+                ✕
               </button>
             )}
           </div>
@@ -879,11 +907,11 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
             <option value="yok">Cari Hesabı Olmayanlar</option>
           </select>
 
-          <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Muhasebe Paylaşım Durumu</p>
+          <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Paylaşım Durumu</p>
           <select value={filtreMuhasebe} onChange={(e) => setFiltreMuhasebe(e.target.value)} style={{ width: '100%', padding: 8, marginBottom: 10, borderRadius: 6 }}>
             <option value="hepsi">Tümü</option>
-            <option value="paylasildi">✓ Muhasebe ile Paylaşıldı</option>
-            <option value="paylasilmadi">⏳ Muhasebe ile Paylaşılmadı</option>
+            <option value="paylasildi">✅ Paylaşıldı</option>
+            <option value="paylasilmadi">⏳ Paylaşılmadı</option>
           </select>
 
           <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Tarih Aralığı (Veriliş Tarihi)</p>
@@ -970,59 +998,87 @@ export default function Cekler({ yon = 'verilen', sadeceForm = false, onKaydedil
               </div>
             )}
 
-            {/* Muhasebe Paylaşım Kutucuğu */}
-            <label style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              marginTop: 10,
-              padding: '7px 10px',
-              borderRadius: 6,
-              background: c.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
-              border: `1px solid ${c.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
-              cursor: 'pointer',
-              userSelect: 'none',
-              fontSize: 12,
-              fontWeight: 600,
-              color: c.muhasebe_paylasim ? '#2E7D32' : '#F57F17',
-            }}>
-              <input
-                type="checkbox"
-                checked={!!c.muhasebe_paylasim}
-                onChange={(e) => muhasebePaylasimGuncelle(c.id, e.target.checked)}
-                style={{ width: 16, height: 16, cursor: 'pointer', accentColor: '#4CAF50' }}
-              />
-              {c.muhasebe_paylasim ? '✅ Muhasebeye gönderildi' : '⏳ Muhasebeye gönderilmedi'}
-            </label>
+            {/* Muhasebe Paylaşım Kutucuğu & WhatsApp Sayacı */}
+            {(() => {
+              const wpSayi = paylasimAdetGetir(paylasimSayaclari, `cek-${c.id}`)
+              return (
+                <>
+                  <label style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    marginTop: 10,
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    background: c.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
+                    border: `1px solid ${c.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: c.muhasebe_paylasim ? '#2E7D32' : '#F57F17',
+                  }}>
+                    <input
+                      type="checkbox"
+                      checked={!!c.muhasebe_paylasim}
+                      onChange={(e) => muhasebePaylasimGuncelle(c.id, e.target.checked)}
+                      style={{ width: 16, height: 16, cursor: 'pointer', accentColor: '#4CAF50' }}
+                    />
+                    <span>{c.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
+                    {wpSayi > 0 && (
+                      <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
+                        💬 {wpSayi} kez
+                      </span>
+                    )}
+                  </label>
 
-            {/* WhatsApp ile Görsel ve Metin Gönderme Butonu */}
-            <button 
-              onClick={() => cekPaylas(c)}
-              style={{ 
-                marginTop: 6, 
-                width: '100%', 
-                padding: '8px 12px', 
-                background: '#25D366', 
-                color: '#fff', 
-                border: 'none', 
-                borderRadius: 6, 
-                cursor: 'pointer', 
-                fontWeight: 600, 
-                fontSize: 12, 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center', 
-                gap: 6 
-              }}
-            >
-              💬 WhatsApp ile Paylaş
-            </button>
+                  {/* WhatsApp ile Görsel ve Metin Gönderme Butonu */}
+                  <button 
+                    onClick={() => cekPaylas(c)}
+                    style={{ 
+                      marginTop: 6, 
+                      width: '100%', 
+                      padding: '8px 12px', 
+                      background: '#25D366', 
+                      color: '#fff', 
+                      border: 'none', 
+                      borderRadius: 6, 
+                      cursor: 'pointer', 
+                      fontWeight: 600, 
+                      fontSize: 12, 
+                      display: 'flex', 
+                      alignItems: 'center', 
+                      justifyContent: 'center', 
+                      gap: 6 
+                    }}
+                  >
+                    💬 WhatsApp ile Paylaş{wpSayi > 0 ? ` (${wpSayi})` : ''}
+                  </button>
+                </>
+              )
+            })()}
           </div>
         ))}
         {siraliCekler.length === 0 && <p className="bos-mesaj">Bu filtrede çek kaydı yok.</p>}
       </div>
       </>
       )}
+      <BelgeTarayici
+        acik={tarayiciAcik}
+        onKapat={() => setTarayiciAcik(false)}
+        onTarandi={(file) => {
+          setBelge(file)
+          setTarayiciAcik(false)
+        }}
+      />
+      <MobilPanoYapistirModal
+        acik={panoModalAcik}
+        onKapat={() => setPanoModalAcik(false)}
+        onGorsel={(file) => {
+          setBelge(file)
+          setPanoModalAcik(false)
+        }}
+      />
     </div>
   )
 }

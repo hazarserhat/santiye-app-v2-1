@@ -5,6 +5,9 @@ import { useAuth } from '../context/AuthContext'
 import { uploadToGoogleDrive, moveToSilinenler, isGoogleDriveUrl, getGoogleDriveInlineImageUrl, getGoogleDriveViewUrl } from '../lib/googleDrive'
 import { paraFormatla, sadeceSayiTuslari, formatInputTutar, temizleTutar, isOtoparkSantiye, isOtoparkHarcOdeme } from '../lib/format'
 import CariAramaSecici from '../components/CariAramaSecici'
+import BelgeTarayici from '../components/BelgeTarayici'
+import MobilPanoYapistirModal from '../components/MobilPanoYapistirModal'
+import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
 import Cekler from './Cekler'
 import { SayfaBaslik, BosDurum } from '../components/OrtakBilesenler'
 
@@ -72,6 +75,10 @@ export default function Gelirler() {
   const [duzHarcTuru, setDuzHarcTuru] = useState('genel')
   const [duzIsDevletDestegi, setDuzIsDevletDestegi] = useState(false)
   const [duzDevletDestegiAsama, setDuzDevletDestegiAsama] = useState('')
+  const [duzYeniBelge, setDuzYeniBelge] = useState(null)
+  const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
+  const [tarayiciHedef, setTarayiciHedef] = useState(null)
+  const [panoModalHedef, setPanoModalHedef] = useState(null)
 
   const TAHSILAT_NOKTALARI = [
     'Merkez Kasa', 'Serhat Kasa', 'Abdullah Kasa', 'Fuat Kasa', 'Engin Hazar ( Fırat Tekstil Diyarbakır )',
@@ -100,6 +107,7 @@ export default function Gelirler() {
   // Clipboard yapıştırma (Ctrl+V ile görüntü yükleme)
   useEffect(() => {
     const handlePaste = (e) => {
+      if (panoModalHedef) return
       const items = e.clipboardData?.items
       if (!items) return
       for (const item of items) {
@@ -107,7 +115,8 @@ export default function Gelirler() {
           const file = item.getAsFile()
           if (file) {
             const yeniDosya = new File([file], `pano_gorseli_${Date.now()}.png`, { type: file.type })
-            setBelge(yeniDosya)
+            if (duzenlenenId) setDuzYeniBelge(yeniDosya)
+            else setBelge(yeniDosya)
           }
           break
         }
@@ -115,29 +124,36 @@ export default function Gelirler() {
     }
     window.addEventListener('paste', handlePaste)
     return () => window.removeEventListener('paste', handlePaste)
-  }, [])
+  }, [duzenlenenId, panoModalHedef])
 
-  const panodanYapistir = async () => {
-    try {
-      const clipboardItems = await navigator.clipboard.read()
-      for (const clipboardItem of clipboardItems) {
-        for (const type of clipboardItem.types) {
-          if (type.startsWith('image/')) {
-            const blob = await clipboardItem.getType(type)
-            const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
-            setBelge(file)
-            return
+  const panodanGorselAl = async (hedefFn) => {
+    if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+      try {
+        const clipboardItems = await navigator.clipboard.read()
+        for (const clipboardItem of clipboardItems) {
+          for (const type of clipboardItem.types) {
+            if (type.startsWith('image/')) {
+              const blob = await clipboardItem.getType(type)
+              const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
+              hedefFn(file)
+              return
+            }
           }
         }
+        setPanoModalHedef({ onGorsel: hedefFn })
+        return
+      } catch {
+        setPanoModalHedef({ onGorsel: hedefFn })
+        return
       }
-      alert('Panoda bir görsel bulunamadı.')
-    } catch (err) {
-      console.error(err)
-      alert('Panoya erişim sağlanamadı. (Cihazınız bu özelliği desteklemiyor veya izin reddedildi)')
     }
+    setPanoModalHedef({ onGorsel: hedefFn })
   }
 
+  const panodanYapistir = () => panodanGorselAl((file) => setBelge(file))
+
   const gelirleriYukle = async () => {
+    paylasimSayaclariYukle().then((h) => setPaylasimSayaclari(h || {}))
     const { data, error } = await supabase.from('gelirler').select('*, santiyeler(ad), malikler(ad_soyad)').order('tarih', { ascending: false })
     if (error) { alert('Gelirler yüklenemedi: ' + error.message); return }
     setGelirler(data || [])
@@ -352,6 +368,29 @@ export default function Gelirler() {
   }
 
   const gelirDuzenle = async (id) => {
+    const mevcut = gelirler.find((x) => x.id === id)
+    let yeniBelgeUrl = undefined
+    if (duzYeniBelge) {
+      const seciliSantiye = santiyeler.find((s) => s.id === mevcut?.santiye_id)
+      const santiyeAdi = seciliSantiye ? seciliSantiye.ad : 'Genel'
+      const folderName = `Gelirler/${santiyeAdi}/${(duzGecmisDonemMi ? 'Geçmiş Dönem (Devir)' : duzTahsilatNoktasi) || 'Diger'}`
+      try {
+        const driveSonuc = await uploadToGoogleDrive({
+          file: duzYeniBelge,
+          folderName,
+          adSoyad: `${(duzNot || 'Tahsilat').substring(0, 20)}-${duzOdemeYapan || 'ISIMSIZ'}`,
+          date: duzTarih || bugun(),
+        })
+        if (mevcut?.belge_url) {
+          try { await moveToSilinenler(mevcut.belge_url, folderName) } catch { /* ignore */ }
+        }
+        yeniBelgeUrl = driveSonuc.url
+      } catch (err) {
+        alert('Belge Google Drive\'a yüklenemedi: ' + err.message)
+        return
+      }
+    }
+
     const duzPayload = {
       tutar: temizleTutar(duzTutar),
       tarih: duzTarih,
@@ -365,6 +404,7 @@ export default function Gelirler() {
       harc_turu: duzIsVergiHarc ? duzHarcTuru : null,
       is_devlet_destegi: duzIsDevletDestegi,
       devlet_destegi_asama: duzIsDevletDestegi ? (duzDevletDestegiAsama || null) : null,
+      ...(yeniBelgeUrl !== undefined ? { belge_url: yeniBelgeUrl } : {}),
     }
     let { error } = await supabase.from('gelirler').update(duzPayload).eq('id', id)
     if (error && (error.message.includes('is_otopark_harci') || error.message.includes('harc_turu'))) {
@@ -374,6 +414,7 @@ export default function Gelirler() {
       error = fb.error
     }
     if (error) { alert('Güncellenemedi: ' + error.message); return }
+    setDuzYeniBelge(null)
     setDuzenlenenId(null)
     gelirleriYukle()
   }
@@ -421,12 +462,19 @@ export default function Gelirler() {
         (g.is_vergi_harc ? `📌 *Tür:* Vergi / Harç Ödemesi\n` : '') +
         (g.not_metni ? `📝 *Not:* ${g.not_metni}` : '')
 
-      if (navigator.canShare && navigator.canShare({ files: dosyalar })) {
+      if (dosyalar.length > 0 && navigator.canShare && navigator.canShare({ files: dosyalar })) {
         await navigator.share({ title: 'Gelir Belgesi', text: metin, files: dosyalar })
       } else if (navigator.share) {
         await navigator.share({ title: 'Gelir Belgesi', text: metin + (g.belge_url ? `\n🔗 Belge Linki: ${g.belge_url}` : '') })
       } else {
-        window.open('https://wa.me/?text=' + encodeURIComponent(metin), '_blank')
+        const metinVeLink = metin + (g.belge_url ? `\n🔗 Belge Linki: ${g.belge_url}` : '')
+        window.open('https://wa.me/?text=' + encodeURIComponent(metinVeLink), '_blank')
+      }
+
+      const guncel = await paylasimSayacArtir(`gelir-${g.id}`, profile?.ad_soyad || '')
+      setPaylasimSayaclari(guncel)
+      if (!g.muhasebe_paylasim) {
+        await muhasebePaylasimGuncelle(g.id, true)
       }
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -565,15 +613,18 @@ export default function Gelirler() {
               <label style={{ fontSize: 12, color: '#5F5E5A', fontWeight: 600 }}>Fiş / Fatura / Görsel Ekle:</label>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <label className="dosya-buton" style={{ flex: 1 }}>
-                  📷 {belge ? belge.name.slice(0, 22) : 'Dosya seç'}
-                  <input type="file" accept="image/*,application/pdf" hidden onChange={(e) => setBelge(e.target.files[0])} />
+                  🖼️ {belge ? belge.name.slice(0, 22) : 'Arşivden Seç'}
+                  <input type="file" accept="image/*,application/pdf" hidden onChange={(e) => { setBelge(e.target.files[0]); e.target.value = '' }} />
                 </label>
+                <button type="button" onClick={() => setTarayiciHedef({ onTarandi: (file) => setBelge(file) })} style={{ padding: '8px 10px', background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4', borderRadius: 6, fontSize: 12.5, cursor: 'pointer', fontWeight: 700 }}>
+                  📄 Belge Tara
+                </button>
                 <button type="button" onClick={panodanYapistir} style={{ padding: '8px 12px', background: '#e6f0ff', color: '#0056b3', border: 'none', borderRadius: 6, fontSize: 13, cursor: 'pointer', fontWeight: 500 }}>
                   📋 Yapıştır
                 </button>
                 {belge && (
-                  <button onClick={() => setBelge(null)} style={{ padding: '6px 10px', background: '#ffe6e6', color: '#d9534f', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
-                    ✕ Kaldır
+                  <button type="button" onClick={() => setBelge(null)} style={{ padding: '6px 10px', background: '#ffe6e6', color: '#d9534f', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
+                    ✕
                   </button>
                 )}
               </div>
@@ -766,11 +817,11 @@ export default function Gelirler() {
                 <option value="islem_eski">İşlem Tarihi (Uzaktan → Yakına)</option>
               </select>
 
-              <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Muhasebe Paylaşım Durumu</p>
+              <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Paylaşım Durumu</p>
               <select value={filtreMuhasebe} onChange={(e) => setFiltreMuhasebe(e.target.value)} style={{ width: '100%', padding: 8, marginBottom: 10, borderRadius: 6 }}>
                 <option value="hepsi">Tümü</option>
-                <option value="paylasildi">✓ Muhasebe ile Paylaşıldı</option>
-                <option value="paylasilmadi">⏳ Muhasebe ile Paylaşılmadı</option>
+                <option value="paylasildi">✅ Paylaşıldı</option>
+                <option value="paylasilmadi">⏳ Paylaşılmadı</option>
               </select>
 
               <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Şantiye Filtresi</p>
@@ -865,8 +916,20 @@ export default function Gelirler() {
                       <input type="checkbox" checked={duzIsDevletDestegi} onChange={(e) => setDuzIsDevletDestegi(e.target.checked)} style={{ width: 14, height: 14, accentColor: '#0284C7' }} />
                       <span style={{ fontSize: 12, fontWeight: duzIsDevletDestegi ? 600 : 400, color: duzIsDevletDestegi ? '#0369A1' : '#555' }}>🏛️ Yarısı Bizden (Devlet Desteği) Ödemesidir</span>
                     </label>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <label className="dosya-buton" style={{ flex: 1, padding: '8px 10px', fontSize: 12 }}>
+                        🖼️ {duzYeniBelge ? duzYeniBelge.name.slice(0, 18) : 'Arşivden Seç'}
+                        <input type="file" accept="image/*,application/pdf" hidden onChange={(e) => { setDuzYeniBelge(e.target.files?.[0] || null); e.target.value = '' }} />
+                      </label>
+                      <button type="button" onClick={() => setTarayiciHedef({ onTarandi: (file) => setDuzYeniBelge(file) })} style={{ padding: '8px 10px', background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4', borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                        📄 Tara
+                      </button>
+                      <button type="button" onClick={() => panodanGorselAl((file) => setDuzYeniBelge(file))} style={{ padding: '8px 10px', background: '#e6f0ff', color: '#0056b3', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                        📋 Yapıştır
+                      </button>
+                    </div>
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button onClick={() => setDuzenlenenId(null)} style={{ flex: 1, padding: '8px', background: '#f0f0ed', border: 'none', borderRadius: 6, cursor: 'pointer' }}>Vazgeç</button>
+                      <button onClick={() => { setDuzenlenenId(null); setDuzYeniBelge(null) }} style={{ flex: 1, padding: '8px', background: '#f0f0ed', border: 'none', borderRadius: 6, cursor: 'pointer' }}>Vazgeç</button>
                       <button onClick={() => gelirDuzenle(g.id)} style={{ flex: 1, padding: '8px', background: '#0F6E56', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>Kaydet</button>
                     </div>
                   </div>
@@ -948,22 +1011,34 @@ export default function Gelirler() {
                       </div>
                     )}
 
-                    {/* Muhasebe Paylaşım Kutucuğu */}
-                    <label style={{
-                      display: 'flex', alignItems: 'center', gap: 8, marginTop: 10,
-                      padding: '7px 10px', borderRadius: 6,
-                      background: g.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
-                      border: `1px solid ${g.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
-                      cursor: 'pointer', userSelect: 'none', fontSize: 12, fontWeight: 600,
-                      color: g.muhasebe_paylasim ? '#2E7D32' : '#F57F17',
-                    }}>
-                      <input type="checkbox" checked={!!g.muhasebe_paylasim} onChange={(e) => muhasebePaylasimGuncelle(g.id, e.target.checked)} style={{ width: 16, height: 16, cursor: 'pointer', accentColor: '#4CAF50' }} />
-                      {g.muhasebe_paylasim ? '✅ Muhasebeye gönderildi' : '⏳ Muhasebeye gönderilmedi'}
-                    </label>
+                    {/* Muhasebe Paylaşım Kutucuğu & WhatsApp Sayacı */}
+                    {(() => {
+                      const wpSayi = paylasimAdetGetir(paylasimSayaclari, `gelir-${g.id}`)
+                      return (
+                        <>
+                          <label style={{
+                            display: 'flex', alignItems: 'center', gap: 8, marginTop: 10,
+                            padding: '7px 10px', borderRadius: 6,
+                            background: g.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
+                            border: `1px solid ${g.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
+                            cursor: 'pointer', userSelect: 'none', fontSize: 12, fontWeight: 600,
+                            color: g.muhasebe_paylasim ? '#2E7D32' : '#F57F17',
+                          }}>
+                            <input type="checkbox" checked={!!g.muhasebe_paylasim} onChange={(e) => muhasebePaylasimGuncelle(g.id, e.target.checked)} style={{ width: 16, height: 16, cursor: 'pointer', accentColor: '#4CAF50' }} />
+                            <span>{g.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
+                            {wpSayi > 0 && (
+                              <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
+                                💬 {wpSayi} kez
+                              </span>
+                            )}
+                          </label>
 
-                    <button onClick={() => gelirPaylas(g)} style={{ marginTop: 6, width: '100%', padding: '8px 12px', background: '#25D366', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                      💬 WhatsApp ile Paylaş
-                    </button>
+                          <button onClick={() => gelirPaylas(g)} style={{ marginTop: 6, width: '100%', padding: '8px 12px', background: '#25D366', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                            💬 WhatsApp ile Paylaş{wpSayi > 0 ? ` (${wpSayi})` : ''}
+                          </button>
+                        </>
+                      )
+                    })()}
                   </>
                 )}
               </div>
@@ -972,6 +1047,22 @@ export default function Gelirler() {
           </div>
         </>
       )}
+      <BelgeTarayici
+        acik={Boolean(tarayiciHedef)}
+        onKapat={() => setTarayiciHedef(null)}
+        onTarandi={(file) => {
+          tarayiciHedef?.onTarandi?.(file)
+          setTarayiciHedef(null)
+        }}
+      />
+      <MobilPanoYapistirModal
+        acik={Boolean(panoModalHedef)}
+        onKapat={() => setPanoModalHedef(null)}
+        onGorsel={(file) => {
+          panoModalHedef?.onGorsel?.(file)
+          setPanoModalHedef(null)
+        }}
+      />
     </div>
   )
 }

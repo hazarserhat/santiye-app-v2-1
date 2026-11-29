@@ -7,6 +7,9 @@ import PlanlananOdemeler from './PlanlananOdemeler'
 import OdemeVaatleri from './OdemeVaatleri'
 import { paraFormatla, sadeceSayiTuslari, formatInputTutar, temizleTutar } from '../lib/format'
 import CariAramaSecici from '../components/CariAramaSecici'
+import BelgeTarayici from '../components/BelgeTarayici'
+import MobilPanoYapistirModal from '../components/MobilPanoYapistirModal'
+import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
 import { uploadToGoogleDrive, moveToSilinenler, getGoogleDriveInlineImageUrl, getGoogleDriveViewUrl } from '../lib/googleDrive'
 import { SayfaBaslik, BosDurum } from '../components/OrtakBilesenler'
 
@@ -103,6 +106,10 @@ export default function Masraflar() {
   const [duzSantiyeId, setDuzSantiyeId] = useState('')
   const [duzCokluSantiyeAcik, setDuzCokluSantiyeAcik] = useState(false)
   const [duzSantiyeDagilimi, setDuzSantiyeDagilimi] = useState([])
+  const [duzYeniFotograf, setDuzYeniFotograf] = useState(null)
+  const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
+  const [tarayiciHedef, setTarayiciHedef] = useState(null)
+  const [panoModalHedef, setPanoModalHedef] = useState(null)
 
   useEffect(() => {
     const globalTutarNum = Number(temizleTutar(tutar)) || 0
@@ -133,6 +140,7 @@ export default function Masraflar() {
   // Clipboard yapıştırma (Ctrl+V ile görüntü yükleme)
   useEffect(() => {
     const handlePaste = (e) => {
+      if (panoModalHedef) return
       const items = e.clipboardData?.items
       if (!items) return
       for (const item of items) {
@@ -140,7 +148,8 @@ export default function Masraflar() {
           const file = item.getAsFile()
           if (file) {
             const yeniDosya = new File([file], `pano_gorseli_${Date.now()}.png`, { type: file.type })
-            setFotograf(yeniDosya)
+            if (duzenlenenId) setDuzYeniFotograf(yeniDosya)
+            else setFotograf(yeniDosya)
           }
           break
         }
@@ -148,47 +157,35 @@ export default function Masraflar() {
     }
     window.addEventListener('paste', handlePaste)
     return () => window.removeEventListener('paste', handlePaste)
-  }, [])
+  }, [duzenlenenId, panoModalHedef])
 
-  const panodanYapistir = async () => {
-    try {
-      const clipboardItems = await navigator.clipboard.read()
-      for (const clipboardItem of clipboardItems) {
-        for (const type of clipboardItem.types) {
-          if (type.startsWith('image/')) {
-            const blob = await clipboardItem.getType(type)
-            const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
-            setFotograf(file)
-            return
+  const panodanGorselAl = async (hedefFn) => {
+    if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+      try {
+        const clipboardItems = await navigator.clipboard.read()
+        for (const clipboardItem of clipboardItems) {
+          for (const type of clipboardItem.types) {
+            if (type.startsWith('image/')) {
+              const blob = await clipboardItem.getType(type)
+              const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
+              hedefFn(file)
+              return
+            }
           }
         }
+        setPanoModalHedef({ onGorsel: hedefFn })
+        return
+      } catch {
+        setPanoModalHedef({ onGorsel: hedefFn })
+        return
       }
-      alert('Panoda bir görsel bulunamadı.')
-    } catch (err) {
-      console.error(err)
-      alert('Panoya erişim sağlanamadı. (Cihazınız bu özelliği desteklemiyor veya izin reddedildi)')
     }
+    setPanoModalHedef({ onGorsel: hedefFn })
   }
 
-  const pasteForMasraf = async (id, mSantiyeId) => {
-    try {
-      const clipboardItems = await navigator.clipboard.read()
-      for (const clipboardItem of clipboardItems) {
-        for (const type of clipboardItem.types) {
-          if (type.startsWith('image/')) {
-            const blob = await clipboardItem.getType(type)
-            const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
-            await sonradanFotografEkle(id, file, mSantiyeId)
-            return
-          }
-        }
-      }
-      alert('Panoda bir görsel bulunamadı.')
-    } catch (err) {
-      console.error(err)
-      alert('Panoya erişim sağlanamadı.')
-    }
-  }
+  const panodanYapistir = () => panodanGorselAl((file) => setFotograf(file))
+
+  const pasteForMasraf = (id, mSantiyeId) => panodanGorselAl((file) => sonradanFotografEkle(id, file, mSantiyeId))
 
   useEffect(() => {
     if (aktifSantiye) setSecilenSantiyeId(aktifSantiye.id)
@@ -221,6 +218,7 @@ export default function Masraflar() {
   }, [profile])
 
   const masraflariYukle = async () => {
+    paylasimSayaclariYukle().then((h) => setPaylasimSayaclari(h || {}))
     const { data } = await supabase
       .from('masraflar')
       .select('*, masraf_kategorileri(ad), odeme_yontemleri(ad), profiles(ad_soyad)')
@@ -337,6 +335,12 @@ export default function Masraflar() {
       } else {
         const metinVeLink = metin + (m.fotograf_url ? `\n🔗 Belge: ${m.fotograf_url}` : '')
         window.open('https://wa.me/?text=' + encodeURIComponent(metinVeLink), '_blank')
+      }
+
+      const guncel = await paylasimSayacArtir(`gider-${m.id}`, profile?.ad_soyad || '')
+      setPaylasimSayaclari(guncel)
+      if (!m.muhasebe_paylasim) {
+        await muhasebePaylasimGuncelle(m.id, true)
       }
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -547,6 +551,31 @@ export default function Masraflar() {
       finalDagilim = duzSantiyeDagilimi.map(d => ({ santiye_id: d.santiye_id, yuzde: Number(d.yuzde) }))
     }
 
+    const mevcut = masraflar.find((x) => x.id === id)
+    let yeniFotoUrl = undefined
+    if (duzYeniFotograf) {
+      const seciliSantiye = santiyeler.find((s) => s.id === (duzCokluSantiyeAcik ? null : duzSantiyeId))
+      const santiyeAdi = seciliSantiye ? seciliSantiye.ad : 'Genel'
+      const seciliYontem = odemeYontemleri.find((o) => o.id === duzOdemeYontemiId)
+      const yontemAdi = seciliYontem ? seciliYontem.ad : 'Diger'
+      const folderName = `Masraflar/${santiyeAdi}/${yontemAdi}`
+      try {
+        const driveSonuc = await uploadToGoogleDrive({
+          file: duzYeniFotograf,
+          folderName,
+          adSoyad: `${duzBaslik.substring(0, 30)}-${duzOdenenKisi || 'Bilinmiyor'}`,
+          date: duzHarcamaTarihi || bugun(),
+        })
+        if (mevcut?.fotograf_url) {
+          try { await moveToSilinenler(mevcut.fotograf_url, folderName) } catch { /* ignore */ }
+        }
+        yeniFotoUrl = driveSonuc.url
+      } catch (err) {
+        alert('Görsel Google Drive\'a yüklenemedi: ' + err.message)
+        return
+      }
+    }
+
     const { error } = await supabase.from('masraflar').update({
       baslik: duzBaslik,
       tutar: guncelTutar,
@@ -557,9 +586,11 @@ export default function Masraflar() {
       kategori_id: duzKategoriId,
       odeme_yontemi_id: duzOdemeYontemiId,
       santiye_id: duzCokluSantiyeAcik ? null : (duzSantiyeId === 'genel' ? null : duzSantiyeId),
-      santiye_dagilimi: finalDagilim
+      santiye_dagilimi: finalDagilim,
+      ...(yeniFotoUrl !== undefined ? { fotograf_url: yeniFotoUrl } : {})
     }).eq('id', id)
     if (error) { alert('Güncellenemedi: ' + error.message); return }
+    setDuzYeniFotograf(null)
     setDuzenlenenId(null)
     masraflariYukle()
   }
@@ -684,18 +715,24 @@ export default function Masraflar() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
               <label style={{ fontSize: 12, color: '#5F5E5A', fontWeight: 600 }}>Fiş / Fatura / Görsel Ekle (Opsiyonel):</label>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  onChange={(e) => setFotograf(e.target.files[0])}
-                  style={{ fontSize: 12, padding: '6px 0', flex: 1 }}
-                />
-                <button type="button" onClick={panodanYapistir} style={{ padding: '6px 10px', background: '#e6f0ff', color: '#0056b3', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
+                <label className="dosya-buton" style={{ flex: 1 }}>
+                  🖼️ {fotograf ? fotograf.name.slice(0, 22) : 'Arşivden Seç'}
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    hidden
+                    onChange={(e) => { setFotograf(e.target.files[0]); e.target.value = '' }}
+                  />
+                </label>
+                <button type="button" onClick={() => setTarayiciHedef({ onTarandi: (file) => setFotograf(file) })} style={{ padding: '8px 10px', background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4', borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                  📄 Belge Tara
+                </button>
+                <button type="button" onClick={panodanYapistir} style={{ padding: '8px 10px', background: '#e6f0ff', color: '#0056b3', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
                   📋 Yapıştır
                 </button>
                 {fotograf && (
-                  <button onClick={() => setFotograf(null)} style={{ padding: '6px 10px', background: '#ffe6e6', color: '#d9534f', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
-                    ✕ Kaldır
+                  <button type="button" onClick={() => setFotograf(null)} style={{ padding: '8px 10px', background: '#ffe6e6', color: '#d9534f', border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer' }}>
+                    ✕
                   </button>
                 )}
               </div>
@@ -777,11 +814,11 @@ export default function Masraflar() {
                 <option value="harcama_eski">Gerçekleşme Tarihi (Uzaktan → Yakına)</option>
               </select>
 
-              <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Muhasebe Paylaşım Durumu</p>
+              <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Paylaşım Durumu</p>
               <select value={filtreMuhasebe} onChange={(e) => setFiltreMuhasebe(e.target.value)} style={{ width: '100%', padding: 8, marginBottom: 10, borderRadius: 6 }}>
                 <option value="hepsi">Tümü</option>
-                <option value="paylasildi">✓ Muhasebe ile Paylaşıldı</option>
-                <option value="paylasilmadi">⏳ Muhasebe ile Paylaşılmadı</option>
+                <option value="paylasildi">✅ Paylaşıldı</option>
+                <option value="paylasilmadi">⏳ Paylaşılmadı</option>
               </select>
 
               <p style={{ fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>Şantiye Filtresi</p>
@@ -905,8 +942,20 @@ export default function Masraflar() {
                       </select>
                     </div>
                     <textarea value={duzAciklama} onChange={(e) => setDuzAciklama(e.target.value)} placeholder="Açıklama" rows={2} style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid #D3D1C7', fontSize: 13, fontFamily: 'inherit', resize: 'vertical' }} />
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <label className="dosya-buton" style={{ flex: 1, padding: '8px 10px', fontSize: 12 }}>
+                        🖼️ {duzYeniFotograf ? duzYeniFotograf.name.slice(0, 18) : 'Arşivden Seç'}
+                        <input type="file" accept="image/*,application/pdf" hidden onChange={(e) => { setDuzYeniFotograf(e.target.files?.[0] || null); e.target.value = '' }} />
+                      </label>
+                      <button type="button" onClick={() => setTarayiciHedef({ onTarandi: (file) => setDuzYeniFotograf(file) })} style={{ padding: '8px 10px', background: '#F0FDFA', color: '#0F766E', border: '1px solid #99F6E4', borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                        📄 Tara
+                      </button>
+                      <button type="button" onClick={() => panodanGorselAl((file) => setDuzYeniFotograf(file))} style={{ padding: '8px 10px', background: '#e6f0ff', color: '#0056b3', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                        📋 Yapıştır
+                      </button>
+                    </div>
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button onClick={() => setDuzenlenenId(null)} style={{ flex: 1, padding: '8px', background: '#f0f0ed', border: 'none', borderRadius: 6, cursor: 'pointer' }}>Vazgeç</button>
+                      <button onClick={() => { setDuzenlenenId(null); setDuzYeniFotograf(null) }} style={{ flex: 1, padding: '8px', background: '#f0f0ed', border: 'none', borderRadius: 6, cursor: 'pointer' }}>Vazgeç</button>
                       <button onClick={() => masrafDuzenle(m.id)} style={{ flex: 1, padding: '8px', background: '#0F6E56', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}>Kaydet</button>
                     </div>
                   </div>
@@ -998,39 +1047,50 @@ export default function Masraflar() {
                       </div>
                     )}
     
-                    {/* WhatsApp ile Görsel ve Metin Gönderme Butonu */}
-                    {/* Muhasebe Paylaşım Kutucuğu */}
-                    <label style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      marginTop: 10,
-                      padding: '7px 10px',
-                      borderRadius: 6,
-                      background: m.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
-                      border: `1px solid ${m.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
-                      cursor: 'pointer',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: m.muhasebe_paylasim ? '#0B6B41' : '#F57F17',
-                      transition: 'all 0.2s'
-                    }}>
-                      <input
-                        type="checkbox"
-                        checked={m.muhasebe_paylasim || false}
-                        onChange={(e) => muhasebePaylasimGuncelle(m.id, e.target.checked)}
-                        style={{ accentColor: '#4CAF50', width: 16, height: 16 }}
-                      />
-                      {m.muhasebe_paylasim ? '✓ Muhasebeye gönderildi' : 'Muhasebe ile paylaşıldı mı?'}
-                    </label>
-    
-                    <button
-                      className="ekle-buton-genis"
-                      onClick={() => whatsappGorselliPaylas(m)}
-                      style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#25D366', color: '#fff', fontSize: 12 }}
-                    >
-                      💬 WhatsApp ile Paylaş
-                    </button>
+                    {/* Muhasebe Paylaşım Kutucuğu & WhatsApp Sayacı */}
+                    {(() => {
+                      const wpSayi = paylasimAdetGetir(paylasimSayaclari, `gider-${m.id}`)
+                      return (
+                        <>
+                          <label style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            marginTop: 10,
+                            padding: '7px 10px',
+                            borderRadius: 6,
+                            background: m.muhasebe_paylasim ? '#E6F9F0' : '#FFF8E1',
+                            border: `1px solid ${m.muhasebe_paylasim ? '#4CAF50' : '#FFD54F'}`,
+                            cursor: 'pointer',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: m.muhasebe_paylasim ? '#0B6B41' : '#F57F17',
+                            transition: 'all 0.2s'
+                          }}>
+                            <input
+                              type="checkbox"
+                              checked={m.muhasebe_paylasim || false}
+                              onChange={(e) => muhasebePaylasimGuncelle(m.id, e.target.checked)}
+                              style={{ accentColor: '#4CAF50', width: 16, height: 16 }}
+                            />
+                            <span>{m.muhasebe_paylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
+                            {wpSayi > 0 && (
+                              <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 800, background: '#25D366', color: '#fff', borderRadius: 999, padding: '1px 7px' }}>
+                                💬 {wpSayi} kez
+                              </span>
+                            )}
+                          </label>
+          
+                          <button
+                            className="ekle-buton-genis"
+                            onClick={() => whatsappGorselliPaylas(m)}
+                            style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, background: '#25D366', color: '#fff', fontSize: 12 }}
+                          >
+                            💬 WhatsApp ile Paylaş{wpSayi > 0 ? ` (${wpSayi})` : ''}
+                          </button>
+                        </>
+                      )
+                    })()}
                   </>
                 )}
               </div>
@@ -1039,6 +1099,22 @@ export default function Masraflar() {
           </div>
         </>
       )}
+      <BelgeTarayici
+        acik={Boolean(tarayiciHedef)}
+        onKapat={() => setTarayiciHedef(null)}
+        onTarandi={(file) => {
+          tarayiciHedef?.onTarandi?.(file)
+          setTarayiciHedef(null)
+        }}
+      />
+      <MobilPanoYapistirModal
+        acik={Boolean(panoModalHedef)}
+        onKapat={() => setPanoModalHedef(null)}
+        onGorsel={(file) => {
+          panoModalHedef?.onGorsel?.(file)
+          setPanoModalHedef(null)
+        }}
+      />
     </div>
   )
 }

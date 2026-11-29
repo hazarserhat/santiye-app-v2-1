@@ -17,6 +17,9 @@ import {
   getGoogleDriveViewUrl
 } from '../lib/googleDrive'
 import CariAramaSecici from '../components/CariAramaSecici'
+import BelgeTarayici from '../components/BelgeTarayici'
+import MobilPanoYapistirModal from '../components/MobilPanoYapistirModal'
+import { paylasimSayaclariYukle, paylasimSayacArtir, paylasimAdetGetir } from '../lib/paylasimSayac'
 import { SayfaBaslik, BosDurum } from '../components/OrtakBilesenler'
 import Cekler from './Cekler'
 import PlanlananOdemeler from './PlanlananOdemeler'
@@ -114,14 +117,15 @@ const tarihGunAnahtari = (isoStr) => {
 
 const INPUT_STIL = {
   width: '100%',
-  height: 40,
-  padding: '0 12px',
+  minHeight: 40,
+  padding: '8px 10px',
   borderRadius: 10,
   border: '1px solid #CBD5E1',
   background: '#FFFFFF',
   color: '#0F172A',
   fontSize: 13,
   fontWeight: 500,
+  lineHeight: 1.3,
   margin: 0,
   boxSizing: 'border-box',
   outline: 'none'
@@ -231,15 +235,12 @@ export default function Finans() {
   const [ycNot, setYcNot] = useState('')
   const [ycBelge, setYcBelge] = useState(null)
 
-  // KPI Kartı Hover Bilgi Kutusu & Gizlilik Yıldızlama
-  const [acikKpiTooltip, setAcikKpiTooltip] = useState(null) // 'gider' | 'gelir' | 'net' | 'virman' | null
-  const [kpiTutarlarGizli, setKpiTutarlarGizli] = useState(true)
-
   // =========================================================
   // TİMELİNE FİLTRE STATE'LERİ
   // =========================================================
   const [filtreTip, setFiltreTip] = useState('hepsi') // 'hepsi' | 'gider' | 'gelir' | 'virman' | 'danismanlik'
   const [filtreSantiye, setFiltreSantiye] = useState('hepsi')
+  const [filtreOdemeYontemi, setFiltreOdemeYontemi] = useState('hepsi')
   const [filtreArama, setFiltreArama] = useState('')
   const [filtreMuhasebe, setFiltreMuhasebe] = useState('hepsi')
   const [filtreBaslangic, setFiltreBaslangic] = useState('')
@@ -248,8 +249,13 @@ export default function Finans() {
   const [gelismisFiltreAcik, setGelismisFiltreAcik] = useState(false)
   const [gorunenAdet, setGorunenAdet] = useState(40)
 
-  // Belge Önizleme Lightbox
+  // Belge Önizleme Lightbox, Belge Tarayıcı & Mobil Pano Yapıştır Modalı
   const [onizlemeBelge, setOnizlemeBelge] = useState(null)
+  const [tarayiciHedef, setTarayiciHedef] = useState(null) // { onTarandi: (file) => void }
+  const [panoModalHedef, setPanoModalHedef] = useState(null) // { onGorsel: (file) => void }
+
+  // WhatsApp Paylaşım Sayaçları ({ [item.key]: { count, sonPaylasim, paylasan } })
+  const [paylasimSayaclari, setPaylasimSayaclari] = useState({})
 
   // Satır İçi Hızlı Düzenleme, Kayıt Bilgisi & Universal Paylaş Menüsü
   const [duzenlenenKey, setDuzenlenenKey] = useState(null)
@@ -299,9 +305,10 @@ export default function Finans() {
     }
   }, [filtreTip, isSantiyeSefi])
 
-  // Ctrl+V ile aktif sekmeye göre görsel yapıştırma
+  // Ctrl+V / Mobil Yapıştır ile aktif forma (veya düzenlenen kayda) görsel yapıştırma
   useEffect(() => {
     const handlePaste = (e) => {
+      if (panoModalHedef) return
       const items = e.clipboardData?.items
       if (!items) return
       for (const item of items) {
@@ -309,9 +316,15 @@ export default function Finans() {
           const file = item.getAsFile()
           if (file) {
             const yeniDosya = new File([file], `pano_gorseli_${Date.now()}.png`, { type: file.type })
-            if (girisModu === 'gider') setGFotograf(yeniDosya)
-            else if (girisModu === 'gelir') setGlBelge(yeniDosya)
-            else if (girisModu === 'yasin_cicen') setYcBelge(yeniDosya)
+            if (duzenlenenKey) {
+              setDuzForm((p) => ({ ...p, yeniBelge: yeniDosya, belgeKaldir: false }))
+            } else if (girisModu === 'gider') {
+              setGFotograf(yeniDosya)
+            } else if (girisModu === 'gelir') {
+              setGlBelge(yeniDosya)
+            } else if (girisModu === 'yasin_cicen') {
+              setYcBelge(yeniDosya)
+            }
           }
           break
         }
@@ -319,9 +332,11 @@ export default function Finans() {
     }
     window.addEventListener('paste', handlePaste)
     return () => window.removeEventListener('paste', handlePaste)
-  }, [girisModu])
+  }, [girisModu, duzenlenenKey, panoModalHedef])
 
   const tumVerileriYukle = async () => {
+    paylasimSayaclariYukle().then((harita) => setPaylasimSayaclari(harita || {}))
+
     const sorgular = [
       supabase.from('masraf_kategorileri').select('*').order('ad'),
       supabase.from('odeme_yontemleri').select('*').order('sira'),
@@ -463,22 +478,29 @@ export default function Finans() {
   }
 
   const panodanGorselYapistir = async (hedefSetter) => {
-    try {
-      const clipboardItems = await navigator.clipboard.read()
-      for (const clipboardItem of clipboardItems) {
-        for (const type of clipboardItem.types) {
-          if (type.startsWith('image/')) {
-            const blob = await clipboardItem.getType(type)
-            const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
-            hedefSetter(file)
-            return
+    if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+      try {
+        const clipboardItems = await navigator.clipboard.read()
+        for (const clipboardItem of clipboardItems) {
+          for (const type of clipboardItem.types) {
+            if (type.startsWith('image/')) {
+              const blob = await clipboardItem.getType(type)
+              const file = new File([blob], `pano_gorseli_${Date.now()}.png`, { type: blob.type })
+              hedefSetter(file)
+              return
+            }
           }
         }
+        // Pano boşsa veya mobil izin/format kısıtı varsa mobil yapıştırma kutusunu aç
+        setPanoModalHedef({ onGorsel: hedefSetter })
+        return
+      } catch {
+        // iOS Safari / Android Chrome clipboard.read izin engeli -> yerel yapıştırma modalı aç
+        setPanoModalHedef({ onGorsel: hedefSetter })
+        return
       }
-      alert('Panoda bir görsel bulunamadı.')
-    } catch {
-      alert('Panoya erişim sağlanamadı. Ctrl+V ile yapıştırabilir veya dosya seçebilirsiniz.')
     }
+    setPanoModalHedef({ onGorsel: hedefSetter })
   }
 
   // Çoklu şantiye dağılım yardımcısı
@@ -1028,8 +1050,8 @@ export default function Finans() {
     }
   }
 
-  const muhasebeToggle = async (item) => {
-    const yeniDeger = !item.muhasebePaylasim
+  const muhasebeDurumAyarla = async (item, yeniDeger) => {
+    if (item.kaynak === 'danismanlik') return
     const tablo = item.kaynak === 'gider' ? 'masraflar' : item.kaynak === 'gelir' ? 'gelirler' : item.kaynak === 'cek' ? 'cekler' : 'kasa_islemleri'
     const { error } = await supabase.from(tablo).update({ muhasebe_paylasim: yeniDeger }).eq('id', item.ham.id)
     if (error) { alert('Güncellenemedi: ' + error.message); return }
@@ -1037,6 +1059,18 @@ export default function Finans() {
     if (item.kaynak === 'gelir') setGelirler((p) => p.map((x) => x.id === item.ham.id ? { ...x, muhasebe_paylasim: yeniDeger } : x))
     if (item.kaynak === 'cek') setCekler((p) => p.map((x) => x.id === item.ham.id ? { ...x, muhasebe_paylasim: yeniDeger } : x))
     if (item.kaynak === 'virman') setKasaIslemleri((p) => p.map((x) => x.id === item.ham.id ? { ...x, muhasebe_paylasim: yeniDeger } : x))
+  }
+
+  const muhasebeToggle = async (item) => {
+    await muhasebeDurumAyarla(item, !item.muhasebePaylasim)
+  }
+
+  const whatsappPaylasimiKaydet = async (item) => {
+    const guncelHarita = await paylasimSayacArtir(item.key, profile?.ad_soyad || '')
+    setPaylasimSayaclari(guncelHarita)
+    if (item.kaynak !== 'danismanlik' && !item.muhasebePaylasim) {
+      await muhasebeDurumAyarla(item, true)
+    }
   }
 
   const sonradanBelgeYukle = async (item, file) => {
@@ -1121,7 +1155,13 @@ export default function Finans() {
         tarih: item.ham.harcama_tarihi || '',
         odenen_kisi: item.ham.odenen_kisi || item.kisi || '',
         cari_id: item.ham.cari_id || null,
-        aciklama: item.ham.aciklama || ''
+        santiye_id: item.ham.santiye_id || 'genel',
+        kategori_id: item.ham.kategori_id || '',
+        odeme_yontemi_id: item.ham.odeme_yontemi_id || '',
+        aciklama: item.ham.aciklama || '',
+        mevcutBelgeUrl: item.ham.fotograf_url || '',
+        yeniBelge: null,
+        belgeKaldir: false
       })
     } else if (item.kaynak === 'gelir') {
       setDuzForm({
@@ -1129,51 +1169,181 @@ export default function Finans() {
         tarih: item.ham.tarih || '',
         odeme_yapan_adi: item.ham.odeme_yapan_adi || item.kisi || '',
         cari_id: item.ham.cari_id || null,
-        tahsilat_noktasi: item.ham.tahsilat_noktasi || '',
-        not_metni: item.ham.not_metni || ''
+        santiye_id: item.ham.santiye_id || '',
+        tahsilat_noktasi: item.ham.tahsilat_noktasi || 'Merkez Kasa',
+        not_metni: item.ham.not_metni || '',
+        mevcutBelgeUrl: item.ham.belge_url || '',
+        yeniBelge: null,
+        belgeKaldir: false
       })
     } else if (item.kaynak === 'virman') {
       setDuzForm({
         tutar: formatInputTutar(item.ham.tutar),
         tarih: item.ham.tarih || '',
+        cikis_noktasi: item.ham.cikis_noktasi || '',
+        giris_noktasi: item.ham.giris_noktasi || '',
         not_metni: item.ham.not_metni || ''
+      })
+    } else if (item.kaynak === 'cek') {
+      const isAlinan = item.ham.yon === 'alinan'
+      setDuzForm({
+        odeme_konusu: item.ham.odeme_konusu || '',
+        tutar: formatInputTutar(item.ham.tutar),
+        tarih: item.ham.verilis_tarihi ? item.ham.verilis_tarihi.slice(0, 10) : '',
+        cek_vadesi: item.ham.cek_vadesi ? item.ham.cek_vadesi.slice(0, 10) : '',
+        banka: item.ham.banka || '',
+        cek_seri_no: item.ham.cek_seri_no || '',
+        kisi: isAlinan ? (item.ham.odeyen || '') : (item.ham.odenen || ''),
+        cari_id: item.ham.cari_id || null,
+        santiye_id: item.ham.santiye_id || 'genel',
+        aciklama: item.ham.aciklama || '',
+        mevcutBelgeUrl: item.ham.belge_url || '',
+        yeniBelge: null,
+        belgeKaldir: false
       })
     }
   }
 
   const duzenlemeKaydet = async (item) => {
-    if (item.kaynak === 'gider') {
-      const finalCariId = await cariBulVeyaOlustur(duzForm.odenen_kisi, duzForm.cari_id)
-      const { error } = await supabase.from('masraflar').update({
-        baslik: duzForm.baslik,
-        tutar: temizleTutar(duzForm.tutar),
-        harcama_tarihi: duzForm.tarih,
-        odenen_kisi: duzForm.odenen_kisi,
-        cari_id: finalCariId || null,
-        aciklama: duzForm.aciklama
-      }).eq('id', item.ham.id)
-      if (error) { alert('Güncellenemedi: ' + error.message); return }
-    } else if (item.kaynak === 'gelir') {
-      const finalCariId = await cariBulVeyaOlustur(duzForm.odeme_yapan_adi, duzForm.cari_id)
-      const { error } = await supabase.from('gelirler').update({
-        tutar: temizleTutar(duzForm.tutar),
-        tarih: duzForm.tarih,
-        odeme_yapan_adi: duzForm.odeme_yapan_adi,
-        cari_id: finalCariId || null,
-        tahsilat_noktasi: duzForm.tahsilat_noktasi,
-        not_metni: duzForm.not_metni
-      }).eq('id', item.ham.id)
-      if (error) { alert('Güncellenemedi: ' + error.message); return }
-    } else if (item.kaynak === 'virman') {
-      const { error } = await supabase.from('kasa_islemleri').update({
-        tutar: temizleTutar(duzForm.tutar),
-        tarih: duzForm.tarih,
-        not_metni: duzForm.not_metni
-      }).eq('id', item.ham.id)
-      if (error) { alert('Güncellenemedi: ' + error.message); return }
+    setYukleniyor(true)
+    try {
+      if (item.kaynak === 'gider') {
+        const finalCariId = await cariBulVeyaOlustur(duzForm.odenen_kisi, duzForm.cari_id)
+        const seciliSantiye = santiyeler.find((x) => x.id === duzForm.santiye_id)
+        const santiyeAdi = seciliSantiye ? seciliSantiye.ad : 'Genel'
+        const seciliY = odemeYontemleri.find((x) => x.id === duzForm.odeme_yontemi_id)
+        const yontemAdi = seciliY ? seciliY.ad : 'Diger'
+        const folderName = `Masraflar/${santiyeAdi}/${yontemAdi}`
+
+        let guncelBelgeUrl = duzForm.mevcutBelgeUrl || null
+        if (duzForm.yeniBelge) {
+          const driveRes = await uploadToGoogleDrive({
+            file: duzForm.yeniBelge,
+            folderName,
+            adSoyad: `${(duzForm.baslik || 'Masraf').substring(0, 30)}-${duzForm.odenen_kisi || 'Bilinmiyor'}`,
+            date: duzForm.tarih || bugun()
+          })
+          if (duzForm.mevcutBelgeUrl) {
+            try { await moveToSilinenler(duzForm.mevcutBelgeUrl, folderName) } catch { /* ignore */ }
+          }
+          guncelBelgeUrl = driveRes.url
+        } else if (duzForm.belgeKaldir && duzForm.mevcutBelgeUrl) {
+          try { await moveToSilinenler(duzForm.mevcutBelgeUrl, folderName) } catch { /* ignore */ }
+          guncelBelgeUrl = null
+        }
+
+        const guncelleme = {
+          baslik: duzForm.baslik,
+          tutar: temizleTutar(duzForm.tutar),
+          harcama_tarihi: duzForm.tarih,
+          odenen_kisi: duzForm.odenen_kisi,
+          cari_id: finalCariId || null,
+          odeme_yontemi_id: duzForm.odeme_yontemi_id || null,
+          kategori_id: duzForm.kategori_id || null,
+          aciklama: duzForm.aciklama,
+          fotograf_url: guncelBelgeUrl
+        }
+        if (!(item.ham.santiye_dagilimi && item.ham.santiye_dagilimi.length > 0)) {
+          guncelleme.santiye_id = (!duzForm.santiye_id || duzForm.santiye_id === 'genel') ? null : duzForm.santiye_id
+        }
+
+        const { error } = await supabase.from('masraflar').update(guncelleme).eq('id', item.ham.id)
+        if (error) { alert('Güncellenemedi: ' + error.message); setYukleniyor(false); return }
+      } else if (item.kaynak === 'gelir') {
+        const finalCariId = await cariBulVeyaOlustur(duzForm.odeme_yapan_adi, duzForm.cari_id)
+        const seciliSantiye = santiyeler.find((x) => x.id === (duzForm.santiye_id || item.ham.santiye_id))
+        const santiyeAdi = seciliSantiye ? seciliSantiye.ad : 'Genel'
+        const folderName = `Gelirler/${santiyeAdi}/${duzForm.tahsilat_noktasi || 'Diger'}`
+
+        let guncelBelgeUrl = duzForm.mevcutBelgeUrl || null
+        if (duzForm.yeniBelge) {
+          const driveRes = await uploadToGoogleDrive({
+            file: duzForm.yeniBelge,
+            folderName,
+            adSoyad: `${(duzForm.not_metni || 'Tahsilat').substring(0, 20)}-${duzForm.odeme_yapan_adi || 'ISIMSIZ'}`,
+            date: duzForm.tarih || bugun()
+          })
+          if (duzForm.mevcutBelgeUrl) {
+            try { await moveToSilinenler(duzForm.mevcutBelgeUrl, folderName) } catch { /* ignore */ }
+          }
+          guncelBelgeUrl = driveRes.url
+        } else if (duzForm.belgeKaldir && duzForm.mevcutBelgeUrl) {
+          try { await moveToSilinenler(duzForm.mevcutBelgeUrl, folderName) } catch { /* ignore */ }
+          guncelBelgeUrl = null
+        }
+
+        const { error } = await supabase.from('gelirler').update({
+          tutar: temizleTutar(duzForm.tutar),
+          tarih: duzForm.tarih,
+          odeme_yapan_adi: duzForm.odeme_yapan_adi,
+          cari_id: finalCariId || null,
+          santiye_id: duzForm.santiye_id || item.ham.santiye_id,
+          tahsilat_noktasi: duzForm.tahsilat_noktasi,
+          not_metni: duzForm.not_metni,
+          belge_url: guncelBelgeUrl
+        }).eq('id', item.ham.id)
+        if (error) { alert('Güncellenemedi: ' + error.message); setYukleniyor(false); return }
+      } else if (item.kaynak === 'virman') {
+        const guncelleme = {
+          tutar: temizleTutar(duzForm.tutar),
+          tarih: duzForm.tarih,
+          not_metni: duzForm.not_metni
+        }
+        if (item.ham.tip === 'virman') {
+          if (duzForm.cikis_noktasi) guncelleme.cikis_noktasi = duzForm.cikis_noktasi
+          if (duzForm.giris_noktasi) guncelleme.giris_noktasi = duzForm.giris_noktasi
+        } else if (item.ham.tip === 'mutabakat_arti' && duzForm.giris_noktasi) {
+          guncelleme.giris_noktasi = duzForm.giris_noktasi
+        } else if (item.ham.tip === 'mutabakat_eksi' && duzForm.cikis_noktasi) {
+          guncelleme.cikis_noktasi = duzForm.cikis_noktasi
+        }
+        const { error } = await supabase.from('kasa_islemleri').update(guncelleme).eq('id', item.ham.id)
+        if (error) { alert('Güncellenemedi: ' + error.message); setYukleniyor(false); return }
+      } else if (item.kaynak === 'cek') {
+        const isAlinan = item.ham.yon === 'alinan'
+        const turKlasor = isAlinan ? 'Alınan Çek' : (duzForm.aciklama?.includes('(Ciro Edildi)') ? 'Ciro Edilen Çek' : 'Verilen Çek')
+        const seciliSantiye = santiyeler.find((x) => x.id === duzForm.santiye_id)
+        const folderName = `Cekler/${seciliSantiye ? seciliSantiye.ad : 'Genel'}/${turKlasor}`
+
+        let guncelBelgeUrl = duzForm.mevcutBelgeUrl || null
+        if (duzForm.yeniBelge) {
+          const driveRes = await uploadToGoogleDrive({
+            file: duzForm.yeniBelge,
+            folderName,
+            adSoyad: `${(duzForm.odeme_konusu || turKlasor).substring(0, 25)}-${duzForm.cek_seri_no || 'CEK'}`,
+            date: duzForm.tarih || bugun()
+          })
+          if (duzForm.mevcutBelgeUrl) {
+            try { await moveToSilinenler(duzForm.mevcutBelgeUrl, folderName) } catch { /* ignore */ }
+          }
+          guncelBelgeUrl = driveRes.url
+        } else if (duzForm.belgeKaldir && duzForm.mevcutBelgeUrl) {
+          try { await moveToSilinenler(duzForm.mevcutBelgeUrl, folderName) } catch { /* ignore */ }
+          guncelBelgeUrl = null
+        }
+
+        const cekPayload = {
+          odeme_konusu: duzForm.odeme_konusu,
+          tutar: temizleTutar(duzForm.tutar),
+          verilis_tarihi: duzForm.tarih || null,
+          cek_vadesi: duzForm.cek_vadesi || null,
+          banka: duzForm.banka,
+          cek_seri_no: duzForm.cek_seri_no,
+          santiye_id: (!duzForm.santiye_id || duzForm.santiye_id === 'genel') ? null : duzForm.santiye_id,
+          aciklama: duzForm.aciklama,
+          belge_url: guncelBelgeUrl,
+          ...(isAlinan ? { odeyen: duzForm.kisi } : { odenen: duzForm.kisi })
+        }
+        const { error } = await supabase.from('cekler').update(cekPayload).eq('id', item.ham.id)
+        if (error) { alert('Güncellenemedi: ' + error.message); setYukleniyor(false); return }
+      }
+      setDuzenlenenKey(null)
+      tumVerileriYukle()
+    } catch (err) {
+      alert('Güncelleme hatası: ' + (err.message || err))
+    } finally {
+      setYukleniyor(false)
     }
-    setDuzenlenenKey(null)
-    tumVerileriYukle()
   }
 
   const paylasMetniOlustur = (item, linkDahil = true) => {
@@ -1214,8 +1384,10 @@ export default function Finans() {
 
       if (dosyalar.length > 0 && navigator.canShare && navigator.canShare({ files: dosyalar })) {
         await navigator.share({ title: `${item.etiket} - ${item.baslik}`, text: metin, files: dosyalar })
+        await whatsappPaylasimiKaydet(item)
       } else if (navigator.share) {
         await navigator.share({ title: `${item.etiket} - ${item.baslik}`, text: metinVeLink })
+        await whatsappPaylasimiKaydet(item)
       }
       setPaylasMenuKey(null)
     } catch (err) {
@@ -1473,6 +1645,19 @@ export default function Finans() {
     return liste
   }, [masraflar, gelirler, kasaIslemleri, cekler, danismanlikVeri, danismanlikProjeleri, santiyeler, taseronlar, kullanicilar, isSantiyeSefi])
 
+  // Ödeme Yöntemi / Kasa Filtre Seçenekleri
+  const odemeYontemiSecenekleri = useMemo(() => {
+    const set = new Set()
+    odemeYontemleri.forEach((o) => { if (o.ad) set.add(o.ad) })
+    TAHSILAT_NOKTALARI.forEach((t) => set.add(t))
+    birlesikTimeline.forEach((item) => {
+      if (item.hesapBilgisi && item.kaynak !== 'cek' && item.kaynak !== 'virman') {
+        set.add(item.hesapBilgisi)
+      }
+    })
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr-TR'))
+  }, [odemeYontemleri, birlesikTimeline])
+
   // Filtrelenmiş & Sıralanmış Timeline
   const filtrelenmisTimeline = useMemo(() => {
     const q = filtreArama.trim().toLocaleLowerCase('tr-TR')
@@ -1486,6 +1671,10 @@ export default function Finans() {
           return item.projeId === pId || (pId === 'yasin-cicen' && yasinCicenSantiye && item.santiyeId === yasinCicenSantiye.id)
         }
         return item.santiyeId === filtreSantiye
+      })
+      .filter((item) => {
+        if (filtreOdemeYontemi === 'hepsi') return true
+        return (item.hesapBilgisi || '').toLocaleLowerCase('tr-TR').includes(filtreOdemeYontemi.toLocaleLowerCase('tr-TR'))
       })
       .filter((item) => {
         if (filtreMuhasebe === 'paylasildi') return item.muhasebePaylasim
@@ -1524,91 +1713,27 @@ export default function Finans() {
         const cmp = (b.tarih || '').localeCompare(a.tarih || '')
         return cmp !== 0 ? cmp : tB - tA
       })
-  }, [birlesikTimeline, filtreTip, filtreSantiye, filtreMuhasebe, filtreBaslangic, filtreBitis, filtreArama, filtreSiralama, yasinCicenSantiye])
+  }, [birlesikTimeline, filtreTip, filtreSantiye, filtreOdemeYontemi, filtreMuhasebe, filtreBaslangic, filtreBitis, filtreArama, filtreSiralama, yasinCicenSantiye])
 
-  // KPI Özetleri (Filtrelenmiş Veriye Göre + Hover Açıklama Verileri)
-  const kpiOzet = useMemo(() => {
-    let toplamGider = 0
-    let toplamGelir = 0
-    let toplamVirman = 0
-    let giderAdet = 0
-    let gelirAdet = 0
-    let cekGiderAdet = 0
-    let cekGelirAdet = 0
-    let danismanlikGiderAdet = 0
-    let danismanlikGelirAdet = 0
-    let virmanAdet = 0
-    let minTarih = ''
-    let maxTarih = ''
+  const aktifFiltreSayisi = [
+    filtreTip !== 'hepsi',
+    filtreSantiye !== 'hepsi',
+    filtreOdemeYontemi !== 'hepsi',
+    filtreMuhasebe !== 'hepsi',
+    Boolean(filtreBaslangic),
+    Boolean(filtreBitis),
+    Boolean(filtreArama.trim())
+  ].filter(Boolean).length
 
-    filtrelenmisTimeline.forEach((item) => {
-      if (item.tarih) {
-        if (!minTarih || item.tarih < minTarih) minTarih = item.tarih
-        if (!maxTarih || item.tarih > maxTarih) maxTarih = item.tarih
-      }
-
-      if (item.kaynak === 'gider') {
-        toplamGider += item.tutar
-        giderAdet += 1
-      } else if (item.kaynak === 'gelir') {
-        toplamGelir += item.tutar
-        gelirAdet += 1
-      } else if (item.kaynak === 'virman') {
-        toplamVirman += item.tutar
-        virmanAdet += 1
-      } else if (item.kaynak === 'cek') {
-        if (item.yon === 'giris') {
-          toplamGelir += item.tutar
-          cekGelirAdet += 1
-        } else {
-          toplamGider += item.tutar
-          cekGiderAdet += 1
-        }
-      } else if (item.kaynak === 'danismanlik') {
-        if (item.yon === 'cikis') {
-          toplamGider += item.tutar
-          danismanlikGiderAdet += 1
-        } else if (item.yon === 'giris') {
-          toplamGelir += item.tutar
-          danismanlikGelirAdet += 1
-        }
-      }
-    })
-
-    const fmtTr = (t) => t ? new Date(`${t.slice(0, 10)}T12:00:00`).toLocaleDateString('tr-TR') : '—'
-    let tarihAraligiMetni = 'Tüm Zamanlar'
-    if (filtreBaslangic || filtreBitis) {
-      tarihAraligiMetni = `Filtreli Aralık: ${filtreBaslangic ? fmtTr(filtreBaslangic) : 'Başlangıç'} – ${filtreBitis ? fmtTr(filtreBitis) : 'Bugün'}`
-    } else if (minTarih && maxTarih) {
-      tarihAraligiMetni = `Tüm Zamanlar (${fmtTr(minTarih)} – ${fmtTr(maxTarih)})`
-    }
-
-    let kapsamMetni = 'Tüm Şantiyeler & Danışmanlıklar'
-    if (filtreSantiye === 'genel') kapsamMetni = 'Sadece Genel Giderler'
-    else if (filtreSantiye.startsWith('danismanlik:')) {
-      const p = danismanlikProjeleri.find((x) => x.id === filtreSantiye.replace('danismanlik:', ''))
-      kapsamMetni = `Danışmanlık: ${p?.ad || 'Seçili Proje'}`
-    } else if (filtreSantiye !== 'hepsi') {
-      const s = santiyeler.find((x) => x.id === filtreSantiye)
-      kapsamMetni = `Şantiye: ${s?.ad || 'Seçili Şantiye'}`
-    }
-
-    return {
-      toplamGider,
-      toplamGelir,
-      netAkis: toplamGelir - toplamGider,
-      toplamVirman,
-      giderAdet,
-      gelirAdet,
-      cekGiderAdet,
-      cekGelirAdet,
-      danismanlikGiderAdet,
-      danismanlikGelirAdet,
-      virmanAdet,
-      tarihAraligiMetni,
-      kapsamMetni
-    }
-  }, [filtrelenmisTimeline, filtreBaslangic, filtreBitis, filtreSantiye, santiyeler, danismanlikProjeleri])
+  const tumFiltreleriTemizle = () => {
+    setFiltreTip('hepsi')
+    setFiltreSantiye('hepsi')
+    setFiltreOdemeYontemi('hepsi')
+    setFiltreArama('')
+    setFiltreMuhasebe('hepsi')
+    setFiltreBaslangic('')
+    setFiltreBitis('')
+  }
 
   // Günlere Göre Gruplanmış Timeline (Kayıt sıralamasında kayıt gününe, işlem sıralamasında işlem gününe göre gruplar)
   const gunGruplari = useMemo(() => {
@@ -1677,139 +1802,6 @@ export default function Finans() {
         <OdemeVaatleri />
       ) : (
         <>
-          {/* KPI ÖZET KARTLARI (Varsayılan yıldızlı/gizli, tek tıkla görünür yapılabilir) */}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
-            <button
-              type="button"
-              onClick={() => setKpiTutarlarGizli((p) => !p)}
-              style={{
-                padding: '5px 12px',
-                borderRadius: 999,
-                border: '1px solid #CBD5E1',
-                background: kpiTutarlarGizli ? '#F8FAFC' : '#EEF2FF',
-                color: kpiTutarlarGizli ? '#475569' : '#3730A3',
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6
-              }}
-              title={kpiTutarlarGizli ? 'Bilgi kartlarındaki tutarları görünür yap' : 'Bilgi kartlarındaki tutarları yıldızla gizle'}
-            >
-              {kpiTutarlarGizli ? '👁️ Tutarları Göster' : '🙈 Tutarları Gizle'}
-            </button>
-          </div>
-
-          <div className="finans-kpi-grid">
-            {[
-              {
-                id: 'gider',
-                goster: true,
-                baslik: 'Toplam Gider',
-                deger: `${paraFormatla(kpiOzet.toplamGider)} ₺`,
-                renk: '#E11D48',
-                baslikRenk: '#BE123C',
-                border: '#FFE4E6',
-                golge: 'rgba(225,29,72,0.05)',
-                aciklama: 'Şantiye/genel masraf kayıtları, verilen/ciro çekler ve danışmanlık harcamalarının toplamını gösterir. Kasalar arası virmanlar gidere dahil edilmez.',
-                detay: `${kpiOzet.giderAdet} masraf${kpiOzet.cekGiderAdet > 0 ? ` + ${kpiOzet.cekGiderAdet} verilen/ciro çek` : ''}${kpiOzet.danismanlikGiderAdet > 0 ? ` + ${kpiOzet.danismanlikGiderAdet} danışmanlık harcaması` : ''}`
-              },
-              {
-                id: 'gelir',
-                goster: !isSantiyeSefi,
-                baslik: 'Toplam Gelir',
-                deger: `${paraFormatla(kpiOzet.toplamGelir)} ₺`,
-                renk: '#059669',
-                baslikRenk: '#047857',
-                border: '#D1FAE5',
-                golge: 'rgba(5,150,105,0.05)',
-                aciklama: 'Malik tahsilatları, alınan çek/senetler, Yarısı Bizden ödemeleri, vergi/harç tahsilatları ve danışmanlık tahsilatlarının toplamıdır.',
-                detay: `${kpiOzet.gelirAdet} gelir${kpiOzet.cekGelirAdet > 0 ? ` + ${kpiOzet.cekGelirAdet} alınan çek` : ''}${kpiOzet.danismanlikGelirAdet > 0 ? ` + ${kpiOzet.danismanlikGelirAdet} danışmanlık tahsilatı` : ''}`
-              },
-              {
-                id: 'net',
-                goster: !isSantiyeSefi,
-                baslik: 'Net Nakit Akışı',
-                deger: `${kpiOzet.netAkis >= 0 ? '+' : ''}${paraFormatla(kpiOzet.netAkis)} ₺`,
-                renk: kpiOzet.netAkis >= 0 ? '#0F766E' : '#BE123C',
-                baslikRenk: '#475569',
-                border: '#E2E8F0',
-                golge: 'rgba(15,23,42,0.05)',
-                aciklama: 'Hesaplama Mantığı: (Toplam Gelir − Toplam Gider). Artı (+) değer ilgili aralıkta tahsilat fazlasını, eksi (−) değer gider fazlasını ifade eder.',
-                detay: kpiTutarlarGizli ? '****** ₺ − ****** ₺' : `${paraFormatla(kpiOzet.toplamGelir)} ₺ − ${paraFormatla(kpiOzet.toplamGider)} ₺`
-              },
-              {
-                id: 'virman',
-                goster: !isSantiyeSefi,
-                baslik: `Virman / Kasa (${kpiOzet.virmanAdet})`,
-                deger: `${paraFormatla(kpiOzet.toplamVirman)} ₺`,
-                renk: '#2563EB',
-                baslikRenk: '#1D4ED8',
-                border: '#DBEAFE',
-                golge: 'rgba(37,99,235,0.05)',
-                aciklama: 'Kendi kasa ve banka hesaplarınız arasındaki transferler (virman) ile kasa mutabakat düzeltmelerinin toplam hacmidir. Gelir/Gider toplamlarını etkilemez.',
-                detay: `${kpiOzet.virmanAdet} adet kasa/virman hareketi`
-              }
-            ].filter((k) => k.goster).map((kart) => {
-              const acikMi = acikKpiTooltip === kart.id
-              return (
-                <div
-                  key={kart.id}
-                  className="finans-kpi-kart"
-                  onMouseEnter={() => setAcikKpiTooltip(kart.id)}
-                  onMouseLeave={() => setAcikKpiTooltip(null)}
-                  onClick={() => setKpiTutarlarGizli((p) => !p)}
-                  style={{
-                    border: `1px solid ${kart.border}`,
-                    boxShadow: `0 2px 10px ${kart.golge}`
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: kart.baslikRenk, textTransform: 'uppercase', letterSpacing: 0.4 }}>
-                      {kart.baslik}
-                    </div>
-                    <span style={{ fontSize: 12, color: '#94A3B8', fontWeight: 700 }}>ⓘ</span>
-                  </div>
-                  <div className="finans-kpi-deger" style={{ color: kpiTutarlarGizli ? '#94A3B8' : kart.renk, letterSpacing: kpiTutarlarGizli ? 2 : 0 }}>
-                    {kpiTutarlarGizli ? '****** ₺' : kart.deger}
-                  </div>
-
-                  {acikMi && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: 'calc(100% + 8px)',
-                        left: 0,
-                        right: 0,
-                        minWidth: 250,
-                        zIndex: 50,
-                        background: '#0F172A',
-                        color: '#F8FAFC',
-                        borderRadius: 12,
-                        padding: '11px 13px',
-                        boxShadow: '0 14px 32px rgba(15, 23, 42, 0.28)',
-                        border: '1px solid #334155',
-                        fontSize: 11.5,
-                        lineHeight: 1.45
-                      }}
-                    >
-                      <div style={{ fontWeight: 800, color: '#FFFFFF', marginBottom: 5, fontSize: 12 }}>
-                        ℹ️ {kart.baslik} — Hesaplama Mantığı
-                      </div>
-                      <div style={{ color: '#CBD5E1', marginBottom: 7 }}>{kart.aciklama}</div>
-                      <div style={{ borderTop: '1px solid #334155', paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
-                        <div><strong style={{ color: '#93C5FD' }}>📅 Tarih Aralığı:</strong> {kpiOzet.tarihAraligiMetni}</div>
-                        <div><strong style={{ color: '#A7F3D0' }}>🏗️ Kapsam:</strong> {kpiOzet.kapsamMetni}</div>
-                        <div><strong style={{ color: '#FDE68A' }}>📊 Veri:</strong> {kart.detay}</div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-
           {/* ========================================================= */}
           {/* BİRLEŞİK VERİ GİRİŞ PANELİ                                */}
           {/* ========================================================= */}
@@ -2074,14 +2066,22 @@ export default function Finans() {
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                         <label style={{ padding: '0 12px', height: 40, borderRadius: 10, border: '1px solid #CBD5E1', background: gFotograf ? '#DCFCE7' : '#F8FAFC', color: gFotograf ? '#166534' : '#334155', fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                          📎 {gFotograf ? 'Belge Hazır ✓' : 'Belge / Fiş Ekle'}
-                          <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => setGFotograf(e.target.files?.[0] || null)} />
+                          🖼️ {gFotograf ? 'Belge Hazır ✓' : 'Belge / Arşiv'}
+                          <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => { setGFotograf(e.target.files?.[0] || null); e.target.value = '' }} />
                         </label>
-                        <button type="button" onClick={() => panodanGorselYapistir(setGFotograf)} title="Panodan Görsel Yapıştır (Ctrl+V)" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #CBD5E1', background: '#F8FAFC', cursor: 'pointer', fontSize: 13 }}>
+                        <button type="button" onClick={() => setTarayiciHedef({ onTarandi: (file) => setGFotograf(file) })} title="Kamerayla Belge Tara" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #99F6E4', background: '#F0FDFA', color: '#0F766E', cursor: 'pointer', fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap' }}>
+                          📄 Belge Tara
+                        </button>
+                        <button type="button" onClick={() => panodanGorselYapistir(setGFotograf)} title="Panodan Görsel Yapıştır (Ctrl+V)" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #CBD5E1', background: '#F8FAFC', color: '#334155', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>
                           📋 Yapıştır
                         </button>
+                        {gFotograf && (
+                          <button type="button" onClick={() => setGFotograf(null)} title="Seçili belgeyi kaldır" style={{ height: 40, padding: '0 10px', borderRadius: 10, border: '1px solid #FECDD3', background: '#FFF1F2', color: '#E11D48', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+                            ✕
+                          </button>
+                        )}
                       </div>
 
                       <button type="submit" disabled={yukleniyor} style={{ flex: '1 1 170px', maxWidth: 260, height: 42, padding: '0 22px', borderRadius: 10, border: 'none', background: '#E11D48', color: '#FFF', fontWeight: 700, fontSize: 13.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
@@ -2229,14 +2229,22 @@ export default function Finans() {
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                         <label style={{ padding: '0 12px', height: 40, borderRadius: 10, border: '1px solid #CBD5E1', background: glBelge ? '#DCFCE7' : '#F8FAFC', color: glBelge ? '#166534' : '#334155', fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                          📎 {glBelge ? 'Dekont Hazır ✓' : 'Dekont / Belge Ekle'}
-                          <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => setGlBelge(e.target.files?.[0] || null)} />
+                          🖼️ {glBelge ? 'Dekont Hazır ✓' : 'Dekont / Arşiv'}
+                          <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => { setGlBelge(e.target.files?.[0] || null); e.target.value = '' }} />
                         </label>
-                        <button type="button" onClick={() => panodanGorselYapistir(setGlBelge)} title="Panodan Görsel Yapıştır" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #CBD5E1', background: '#F8FAFC', cursor: 'pointer', fontSize: 13 }}>
+                        <button type="button" onClick={() => setTarayiciHedef({ onTarandi: (file) => setGlBelge(file) })} title="Kamerayla Belge Tara" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #99F6E4', background: '#F0FDFA', color: '#0F766E', cursor: 'pointer', fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap' }}>
+                          📄 Belge Tara
+                        </button>
+                        <button type="button" onClick={() => panodanGorselYapistir(setGlBelge)} title="Panodan Görsel Yapıştır" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #CBD5E1', background: '#F8FAFC', color: '#334155', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>
                           📋 Yapıştır
                         </button>
+                        {glBelge && (
+                          <button type="button" onClick={() => setGlBelge(null)} title="Seçili belgeyi kaldır" style={{ height: 40, padding: '0 10px', borderRadius: 10, border: '1px solid #FECDD3', background: '#FFF1F2', color: '#E11D48', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+                            ✕
+                          </button>
+                        )}
                       </div>
 
                       <button type="submit" disabled={yukleniyor} style={{ flex: '1 1 170px', maxWidth: 260, height: 42, padding: '0 22px', borderRadius: 10, border: 'none', background: '#059669', color: '#FFF', fontWeight: 700, fontSize: 13.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
@@ -2614,14 +2622,22 @@ export default function Finans() {
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                         <label style={{ padding: '0 12px', height: 40, borderRadius: 10, border: '1px solid #CBD5E1', background: ycBelge ? '#DCFCE7' : '#F8FAFC', color: ycBelge ? '#166534' : '#334155', fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                          📎 {ycBelge ? 'Belge Hazır ✓' : 'Belge / Dekont Ekle'}
-                          <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => setYcBelge(e.target.files?.[0] || null)} />
+                          🖼️ {ycBelge ? 'Belge Hazır ✓' : 'Belge / Arşiv'}
+                          <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => { setYcBelge(e.target.files?.[0] || null); e.target.value = '' }} />
                         </label>
-                        <button type="button" onClick={() => panodanGorselYapistir(setYcBelge)} title="Panodan Görsel Yapıştır" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #CBD5E1', background: '#F8FAFC', cursor: 'pointer', fontSize: 13 }}>
+                        <button type="button" onClick={() => setTarayiciHedef({ onTarandi: (file) => setYcBelge(file) })} title="Kamerayla Belge Tara" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #99F6E4', background: '#F0FDFA', color: '#0F766E', cursor: 'pointer', fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap' }}>
+                          📄 Belge Tara
+                        </button>
+                        <button type="button" onClick={() => panodanGorselYapistir(setYcBelge)} title="Panodan Görsel Yapıştır" style={{ height: 40, padding: '0 12px', borderRadius: 10, border: '1px solid #CBD5E1', background: '#F8FAFC', color: '#334155', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}>
                           📋 Yapıştır
                         </button>
+                        {ycBelge && (
+                          <button type="button" onClick={() => setYcBelge(null)} title="Seçili belgeyi kaldır" style={{ height: 40, padding: '0 10px', borderRadius: 10, border: '1px solid #FECDD3', background: '#FFF1F2', color: '#E11D48', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+                            ✕
+                          </button>
+                        )}
                       </div>
 
                       <button type="submit" disabled={yukleniyor} style={{ flex: '1 1 180px', maxWidth: 260, height: 42, padding: '0 22px', borderRadius: 10, border: 'none', background: '#4F46E5', color: '#FFF', fontWeight: 700, fontSize: 13.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
@@ -2635,7 +2651,7 @@ export default function Finans() {
           </div>
 
           {/* ========================================================= */}
-          {/* TİMELİNE ARAMA VE FİLTRE ÇUBUĞU                           */}
+          {/* TİMELİNE ARAMA VE FİLTRE ÇUBUĞU (MOBİL + MASAÜSTÜ UYUMLU) */}
           {/* ========================================================= */}
           <div style={{
             background: '#FFFFFF',
@@ -2647,8 +2663,53 @@ export default function Finans() {
             flexDirection: 'column',
             gap: 10
           }}>
-            {/* Tip Seçim Hapları (Mobilde Tek Satır Yatay Kaydırma) */}
-            <div className="finans-tek-satir-strip">
+            {/* Satır 1: Arama + Her Zaman Görünür Filtreler Butonu */}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                type="text"
+                placeholder="🔍 Ara (başlık, kişi, şantiye, kasa, tutar...)"
+                value={filtreArama}
+                onChange={(e) => setFiltreArama(e.target.value)}
+                style={{ ...INPUT_STIL, flex: 1, minWidth: 0 }}
+              />
+              <button
+                type="button"
+                onClick={() => setGelismisFiltreAcik((p) => !p)}
+                style={{
+                  height: 40,
+                  padding: '0 12px',
+                  borderRadius: 10,
+                  border: gelismisFiltreAcik || aktifFiltreSayisi > 0 ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                  background: gelismisFiltreAcik ? '#0F766E' : (aktifFiltreSayisi > 0 ? '#F0FDFA' : '#F8FAFC'),
+                  color: gelismisFiltreAcik ? '#FFFFFF' : (aktifFiltreSayisi > 0 ? '#0F766E' : '#334155'),
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5
+                }}
+              >
+                <span>🎛️ Filtreler</span>
+                {aktifFiltreSayisi > 0 && (
+                  <span style={{
+                    background: gelismisFiltreAcik ? '#FFFFFF' : '#0F766E',
+                    color: gelismisFiltreAcik ? '#0F766E' : '#FFFFFF',
+                    borderRadius: 999,
+                    padding: '1px 6px',
+                    fontSize: 11,
+                    fontWeight: 800
+                  }}>
+                    {aktifFiltreSayisi}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Satır 2: Tip Seçim Hapları (Mobilde Tamamen Görünür, Alta Sarar) */}
+            <div className="finans-tip-strip">
               {[
                 { id: 'hepsi', ad: `Tümü (${birlesikTimeline.length})`, renk: '#0F172A' },
                 { id: 'gider', ad: `💸 Gider (${masraflar.length})`, renk: '#E11D48' },
@@ -2664,7 +2725,7 @@ export default function Finans() {
                   type="button"
                   onClick={() => { setFiltreTip(t.id); setGorunenAdet(40) }}
                   style={{
-                    padding: '6px 12px',
+                    padding: '6px 10px',
                     borderRadius: 999,
                     fontSize: 12,
                     fontWeight: 700,
@@ -2677,38 +2738,12 @@ export default function Finans() {
                   {t.ad}
                 </button>
               ))}
-
-              <button
-                type="button"
-                onClick={() => setGelismisFiltreAcik((p) => !p)}
-                style={{
-                  marginLeft: 'auto',
-                  padding: '6px 12px',
-                  borderRadius: 999,
-                  border: '1px solid #CBD5E1',
-                  background: (filtreBaslangic || filtreBitis || filtreMuhasebe !== 'hepsi') ? '#FEF3C7' : '#F8FAFC',
-                  color: '#334155',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                ⚙️ {gelismisFiltreAcik ? 'Gizle' : 'Tarih & Filtre'}
-              </button>
             </div>
 
-            {/* Arama + Şantiye + Sıralama */}
+            {/* Satır 3: Şantiye + Sıralama (Her Zaman Görünür) */}
             <div className="finans-filtre-satiri">
-              <input
-                type="text"
-                placeholder="🔍 Zaman çizelgesinde ara (başlık, kişi, şantiye, kasa, tutar, not)..."
-                value={filtreArama}
-                onChange={(e) => setFiltreArama(e.target.value)}
-                style={INPUT_STIL}
-              />
-
               <select value={filtreSantiye} onChange={(e) => { setFiltreSantiye(e.target.value); setGorunenAdet(40) }} style={INPUT_STIL}>
-                <option value="hepsi">Tüm Şantiyeler</option>
+                <option value="hepsi">🏗️ Tüm Şantiyeler</option>
                 <option value="genel">🏢 Genel Giderler</option>
                 {!isSantiyeSefi && danismanlikProjeleri.map((p) => (
                   <option key={p.id} value={`danismanlik:${p.id}`}>💼 Danışmanlık: {p.ad}</option>
@@ -2717,15 +2752,33 @@ export default function Finans() {
               </select>
 
               <select value={filtreSiralama} onChange={(e) => setFiltreSiralama(e.target.value)} style={INPUT_STIL}>
-                <option value="kayit_yeni">⏱️ Kayıt Tarih & Saati (Yeni → Eski)</option>
-                <option value="kayit_eski">⏱️ Kayıt Tarih & Saati (Eski → Yeni)</option>
+                <option value="kayit_yeni">⏱️ Kayıt (Yeni → Eski)</option>
+                <option value="kayit_eski">⏱️ Kayıt (Eski → Yeni)</option>
                 <option value="tarih_yeni">📅 İşlem Tarihi (Yeni → Eski)</option>
                 <option value="tarih_eski">📅 İşlem Tarihi (Eski → Yeni)</option>
               </select>
             </div>
 
+            {/* Satır 4: Detaylı Filtre Paneli (Ödeme Yöntemi, Paylaşım Durumu, Tarih Aralığı) */}
             {gelismisFiltreAcik && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, paddingTop: 8, borderTop: '1px dashed #E2E8F0' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, paddingTop: 10, borderTop: '1px dashed #E2E8F0' }}>
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Ödeme Yöntemi / Kasa</label>
+                  <select value={filtreOdemeYontemi} onChange={(e) => { setFiltreOdemeYontemi(e.target.value); setGorunenAdet(40) }} style={INPUT_STIL}>
+                    <option value="hepsi">Tüm Yöntemler / Kasalar</option>
+                    {odemeYontemiSecenekleri.map((ad) => (
+                      <option key={ad} value={ad}>{ad}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Paylaşım Durumu</label>
+                  <select value={filtreMuhasebe} onChange={(e) => { setFiltreMuhasebe(e.target.value); setGorunenAdet(40) }} style={INPUT_STIL}>
+                    <option value="hepsi">Tümü</option>
+                    <option value="paylasildi">✅ Paylaşıldı</option>
+                    <option value="paylasilmadi">⏳ Paylaşılmadı</option>
+                  </select>
+                </div>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Başlangıç Tarihi</label>
                   <input type="date" value={filtreBaslangic} onChange={(e) => setFiltreBaslangic(e.target.value)} style={INPUT_STIL} />
@@ -2734,30 +2787,29 @@ export default function Finans() {
                   <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Bitiş Tarihi</label>
                   <input type="date" value={filtreBitis} onChange={(e) => setFiltreBitis(e.target.value)} style={INPUT_STIL} />
                 </div>
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Muhasebe Paylaşımı</label>
-                  <select value={filtreMuhasebe} onChange={(e) => setFiltreMuhasebe(e.target.value)} style={INPUT_STIL}>
-                    <option value="hepsi">Tümü</option>
-                    <option value="paylasildi">✓ Paylaşıldı</option>
-                    <option value="paylasilmadi">⏳ Paylaşılmadı</option>
-                  </select>
-                </div>
                 <div style={{ display: 'flex', alignItems: 'flex-end' }}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setFiltreTip('hepsi')
-                      setFiltreSantiye('hepsi')
-                      setFiltreArama('')
-                      setFiltreMuhasebe('hepsi')
-                      setFiltreBaslangic('')
-                      setFiltreBitis('')
-                    }}
-                    style={{ width: '100%', height: 40, borderRadius: 10, border: '1px solid #CBD5E1', background: '#F8FAFC', color: '#475569', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                    onClick={tumFiltreleriTemizle}
+                    style={{ width: '100%', height: 40, borderRadius: 10, border: '1px solid #FECDD3', background: '#FFF1F2', color: '#BE123C', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
                   >
                     ✕ Filtreleri Temizle
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Aktif Filtre Özeti & Hızlı Temizle */}
+            {aktifFiltreSayisi > 0 && !gelismisFiltreAcik && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 6, borderTop: '1px solid #F1F5F9', fontSize: 12, color: '#475569' }}>
+                <span><strong>{filtrelenmisTimeline.length}</strong> kayıt listeleniyor ({aktifFiltreSayisi} aktif filtre)</span>
+                <button
+                  type="button"
+                  onClick={tumFiltreleriTemizle}
+                  style={{ border: 'none', background: '#FFF1F2', color: '#BE123C', borderRadius: 8, padding: '4px 9px', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  ✕ Temizle
+                </button>
               </div>
             )}
           </div>
@@ -2830,38 +2882,270 @@ export default function Finans() {
                             boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)'
                           }}>
                             {duzenleniyor ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                <div style={{ fontSize: 12.5, fontWeight: 800, color: '#0F172A', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <span>✏️ {item.etiket} Kaydını Düzenle</span>
+                                  <button type="button" onClick={() => setDuzenlenenKey(null)} style={{ background: 'none', border: 'none', color: '#64748B', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>✕</button>
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
                                   {item.kaynak === 'gider' && (
-                                    <input type="text" value={duzForm.baslik || ''} onChange={(e) => setDuzForm((p) => ({ ...p, baslik: e.target.value }))} placeholder="Başlık" style={INPUT_STIL} />
+                                    <div>
+                                      <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Başlık</label>
+                                      <input type="text" value={duzForm.baslik || ''} onChange={(e) => setDuzForm((p) => ({ ...p, baslik: e.target.value }))} placeholder="Başlık" style={INPUT_STIL} />
+                                    </div>
                                   )}
-                                  <input type="text" value={duzForm.tutar || ''} onChange={(e) => setDuzForm((p) => ({ ...p, tutar: formatInputTutar(e.target.value) }))} onKeyDown={sadeceSayiTuslari} placeholder="Tutar" style={INPUT_STIL} />
-                                  <input type="date" value={duzForm.tarih || ''} onChange={(e) => setDuzForm((p) => ({ ...p, tarih: e.target.value }))} style={INPUT_STIL} />
+
+                                  {item.kaynak === 'cek' && (
+                                    <div>
+                                      <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Ödeme Konusu</label>
+                                      <input type="text" value={duzForm.odeme_konusu || ''} onChange={(e) => setDuzForm((p) => ({ ...p, odeme_konusu: e.target.value }))} placeholder="Ödeme konusu" style={INPUT_STIL} />
+                                    </div>
+                                  )}
+
+                                  <div>
+                                    <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Tutar (₺)</label>
+                                    <input type="text" value={duzForm.tutar || ''} onChange={(e) => setDuzForm((p) => ({ ...p, tutar: formatInputTutar(e.target.value) }))} onKeyDown={sadeceSayiTuslari} placeholder="Tutar" style={INPUT_STIL} />
+                                  </div>
+
+                                  <div>
+                                    <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>{item.kaynak === 'cek' ? 'Veriliş Tarihi' : 'Tarih'}</label>
+                                    <input type="date" value={duzForm.tarih || ''} onChange={(e) => setDuzForm((p) => ({ ...p, tarih: e.target.value }))} style={INPUT_STIL} />
+                                  </div>
+
+                                  {item.kaynak === 'cek' && (
+                                    <div>
+                                      <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Vade Tarihi</label>
+                                      <input type="date" value={duzForm.cek_vadesi || ''} onChange={(e) => setDuzForm((p) => ({ ...p, cek_vadesi: e.target.value }))} style={INPUT_STIL} />
+                                    </div>
+                                  )}
+
                                   {item.kaynak === 'gider' && (
-                                    <CariAramaSecici
-                                      deger={duzForm.odenen_kisi || ''}
-                                      onDegisti={(isim, cid) => setDuzForm((p) => ({ ...p, odenen_kisi: isim, cari_id: cid || null }))}
-                                      placeholder="Ödenen Kişi / Cari ara..."
-                                    />
+                                    <>
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Ödeme Yöntemi</label>
+                                        <select
+                                          value={duzForm.odeme_yontemi_id || ''}
+                                          onChange={(e) => setDuzForm((p) => ({ ...p, odeme_yontemi_id: e.target.value }))}
+                                          style={INPUT_STIL}
+                                        >
+                                          <option value="">Ödeme Yöntemi Seçin...</option>
+                                          {odemeYontemleri.map((o) => (
+                                            <option key={o.id} value={o.id}>{o.ad}</option>
+                                          ))}
+                                        </select>
+                                      </div>
+
+                                      {!(item.ham.santiye_dagilimi && item.ham.santiye_dagilimi.length > 0) && (
+                                        <div>
+                                          <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Şantiye</label>
+                                          <select
+                                            value={duzForm.santiye_id || 'genel'}
+                                            onChange={(e) => setDuzForm((p) => ({ ...p, santiye_id: e.target.value }))}
+                                            style={INPUT_STIL}
+                                          >
+                                            <option value="genel">🏢 Genel Gider</option>
+                                            {santiyeler.map((s) => (
+                                              <option key={s.id} value={s.id}>{s.ad}</option>
+                                            ))}
+                                          </select>
+                                        </div>
+                                      )}
+
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Kategori</label>
+                                        <select
+                                          value={duzForm.kategori_id || ''}
+                                          onChange={(e) => setDuzForm((p) => ({ ...p, kategori_id: e.target.value }))}
+                                          style={INPUT_STIL}
+                                        >
+                                          <option value="">Kategori Seçin...</option>
+                                          {kategoriler.map((k) => (
+                                            <option key={k.id} value={k.id}>{k.ad}</option>
+                                          ))}
+                                        </select>
+                                      </div>
+
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Ödenen Kişi / Cari</label>
+                                        <CariAramaSecici
+                                          deger={duzForm.odenen_kisi || ''}
+                                          onDegisti={(isim, cid) => setDuzForm((p) => ({ ...p, odenen_kisi: isim, cari_id: cid || null }))}
+                                          placeholder="Ödenen Kişi / Cari ara..."
+                                        />
+                                      </div>
+                                    </>
                                   )}
+
                                   {item.kaynak === 'gelir' && (
-                                    <CariAramaSecici
-                                      deger={duzForm.odeme_yapan_adi || ''}
-                                      onDegisti={(isim, cid) => setDuzForm((p) => ({ ...p, odeme_yapan_adi: isim, cari_id: cid || null }))}
-                                      placeholder="Ödeme Yapan / Cari ara..."
-                                    />
+                                    <>
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Tahsilat / Ödeme Yöntemi</label>
+                                        <select
+                                          value={duzForm.tahsilat_noktasi || ''}
+                                          onChange={(e) => setDuzForm((p) => ({ ...p, tahsilat_noktasi: e.target.value }))}
+                                          style={INPUT_STIL}
+                                        >
+                                          <option value="">Seçiniz...</option>
+                                          {TAHSILAT_NOKTALARI.map((t) => (
+                                            <option key={t} value={t}>{t}</option>
+                                          ))}
+                                          <option value="Geçmiş Dönem (Devir)">Geçmiş Dönem (Devir)</option>
+                                        </select>
+                                      </div>
+
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Şantiye</label>
+                                        <select
+                                          value={duzForm.santiye_id || ''}
+                                          onChange={(e) => setDuzForm((p) => ({ ...p, santiye_id: e.target.value }))}
+                                          style={INPUT_STIL}
+                                        >
+                                          {santiyeler.map((s) => (
+                                            <option key={s.id} value={s.id}>{s.ad}</option>
+                                          ))}
+                                        </select>
+                                      </div>
+
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Ödeme Yapan / Cari</label>
+                                        <CariAramaSecici
+                                          deger={duzForm.odeme_yapan_adi || ''}
+                                          onDegisti={(isim, cid) => setDuzForm((p) => ({ ...p, odeme_yapan_adi: isim, cari_id: cid || null }))}
+                                          placeholder="Ödeme Yapan / Cari ara..."
+                                        />
+                                      </div>
+                                    </>
+                                  )}
+
+                                  {item.kaynak === 'virman' && (
+                                    <>
+                                      {(item.ham.tip === 'virman' || item.ham.tip === 'mutabakat_eksi') && (
+                                        <div>
+                                          <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Çıkış Kasası</label>
+                                          <select value={duzForm.cikis_noktasi || ''} onChange={(e) => setDuzForm((p) => ({ ...p, cikis_noktasi: e.target.value }))} style={INPUT_STIL}>
+                                            {VIRMAN_KASALAR.map((k) => <option key={k} value={k}>{k}</option>)}
+                                          </select>
+                                        </div>
+                                      )}
+                                      {(item.ham.tip === 'virman' || item.ham.tip === 'mutabakat_arti') && (
+                                        <div>
+                                          <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Giriş Kasası</label>
+                                          <select value={duzForm.giris_noktasi || ''} onChange={(e) => setDuzForm((p) => ({ ...p, giris_noktasi: e.target.value }))} style={INPUT_STIL}>
+                                            {VIRMAN_KASALAR.map((k) => <option key={k} value={k}>{k}</option>)}
+                                          </select>
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
+
+                                  {item.kaynak === 'cek' && (
+                                    <>
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Banka</label>
+                                        <input type="text" value={duzForm.banka || ''} onChange={(e) => setDuzForm((p) => ({ ...p, banka: e.target.value }))} placeholder="Banka" style={INPUT_STIL} />
+                                      </div>
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Seri No</label>
+                                        <input type="text" value={duzForm.cek_seri_no || ''} onChange={(e) => setDuzForm((p) => ({ ...p, cek_seri_no: e.target.value }))} placeholder="Çek seri no" style={INPUT_STIL} />
+                                      </div>
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Şantiye</label>
+                                        <select value={duzForm.santiye_id || 'genel'} onChange={(e) => setDuzForm((p) => ({ ...p, santiye_id: e.target.value }))} style={INPUT_STIL}>
+                                          <option value="genel">Genel</option>
+                                          {santiyeler.map((s) => <option key={s.id} value={s.id}>{s.ad}</option>)}
+                                        </select>
+                                      </div>
+                                      <div>
+                                        <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>{item.ham.yon === 'alinan' ? 'Ödeyen' : 'Ödenen'}</label>
+                                        <input type="text" value={duzForm.kisi || ''} onChange={(e) => setDuzForm((p) => ({ ...p, kisi: e.target.value }))} placeholder="Kişi / Firma" style={INPUT_STIL} />
+                                      </div>
+                                    </>
                                   )}
                                 </div>
-                                <textarea
-                                  rows={2}
-                                  value={item.kaynak === 'gider' ? (duzForm.aciklama || '') : (duzForm.not_metni || '')}
-                                  onChange={(e) => setDuzForm((p) => item.kaynak === 'gider' ? { ...p, aciklama: e.target.value } : { ...p, not_metni: e.target.value })}
-                                  placeholder="Açıklama / Not"
-                                  style={{ ...INPUT_STIL, height: 'auto', padding: '8px 12px', fontFamily: 'inherit', resize: 'vertical' }}
-                                />
+
+                                <div>
+                                  <label style={{ fontSize: 11, fontWeight: 700, color: '#64748B', display: 'block', marginBottom: 3 }}>Açıklama / Not</label>
+                                  <textarea
+                                    rows={2}
+                                    value={(item.kaynak === 'gider' || item.kaynak === 'cek') ? (duzForm.aciklama || '') : (duzForm.not_metni || '')}
+                                    onChange={(e) => setDuzForm((p) => (item.kaynak === 'gider' || item.kaynak === 'cek') ? { ...p, aciklama: e.target.value } : { ...p, not_metni: e.target.value })}
+                                    placeholder="Açıklama / Not"
+                                    style={{ ...INPUT_STIL, minHeight: 56, fontFamily: 'inherit', resize: 'vertical' }}
+                                  />
+                                </div>
+
+                                {/* DÜZENLEME MODUNDA BELGE / GÖRSEL ALANI (ARŞİV + BELGE TARA + PANO YAPIŞTIR) */}
+                                {item.kaynak !== 'virman' && (
+                                  <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 12, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                                      <span style={{ fontSize: 11.5, fontWeight: 700, color: '#334155' }}>📎 Belge / Fiş / Görsel</span>
+                                      {duzForm.yeniBelge ? (
+                                        <span style={{ fontSize: 11.5, fontWeight: 700, color: '#047857' }}>
+                                          ✓ Yeni: {duzForm.yeniBelge.name.slice(0, 26)}
+                                          <button type="button" onClick={() => setDuzForm((p) => ({ ...p, yeniBelge: null }))} style={{ marginLeft: 6, border: 'none', background: '#FEE2E2', color: '#DC2626', borderRadius: 6, padding: '1px 6px', fontSize: 11, cursor: 'pointer' }}>✕</button>
+                                        </span>
+                                      ) : duzForm.mevcutBelgeUrl && !duzForm.belgeKaldir ? (
+                                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                          <button
+                                            type="button"
+                                            onClick={() => setOnizlemeBelge({ url: duzForm.mevcutBelgeUrl, baslik: item.baslik })}
+                                            style={{ padding: '3px 8px', borderRadius: 7, border: '1px solid #BAE6FD', background: '#E0F2FE', color: '#0369A1', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                                          >
+                                            👁️ Mevcut Belge
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setDuzForm((p) => ({ ...p, belgeKaldir: true }))}
+                                            style={{ padding: '3px 8px', borderRadius: 7, border: '1px solid #FECDD3', background: '#FFF1F2', color: '#E11D48', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                                          >
+                                            🗑️ Kaldır
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <span style={{ fontSize: 11, color: '#94A3B8' }}>
+                                          {duzForm.belgeKaldir ? 'Belge silinecek (Kaydet\'e basın)' : 'Belge eklenmemiş'}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                      <label style={{ flex: '1 1 110px', padding: '8px 10px', borderRadius: 9, border: '1px solid #CBD5E1', background: '#FFFFFF', color: '#1E293B', fontSize: 12, fontWeight: 700, textAlign: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                                        🖼️ Arşivden Seç
+                                        <input
+                                          type="file"
+                                          accept="image/*,application/pdf,.pdf"
+                                          style={{ display: 'none' }}
+                                          onChange={(e) => {
+                                            const f = e.target.files?.[0]
+                                            if (f) setDuzForm((p) => ({ ...p, yeniBelge: f, belgeKaldir: false }))
+                                            e.target.value = ''
+                                          }}
+                                        />
+                                      </label>
+                                      <button
+                                        type="button"
+                                        onClick={() => setTarayiciHedef({ onTarandi: (file) => setDuzForm((p) => ({ ...p, yeniBelge: file, belgeKaldir: false })) })}
+                                        style={{ flex: '1 1 105px', padding: '8px 10px', borderRadius: 9, border: '1px solid #99F6E4', background: '#F0FDFA', color: '#0F766E', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                                      >
+                                        📄 Belge Tara
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => panodanGorselYapistir((file) => setDuzForm((p) => ({ ...p, yeniBelge: file, belgeKaldir: false })))}
+                                        style={{ flex: '1 1 95px', padding: '8px 10px', borderRadius: 9, border: '1px solid #BFDBFE', background: '#EFF6FF', color: '#1D4ED8', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                                      >
+                                        📋 Yapıştır
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
                                 <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                                  <button type="button" onClick={() => setDuzenlenenKey(null)} style={{ padding: '6px 14px', borderRadius: 8, border: '1px solid #CBD5E1', background: '#FFF', cursor: 'pointer', fontSize: 12.5, fontWeight: 600 }}>İptal</button>
-                                  <button type="button" onClick={() => duzenlemeKaydet(item)} style={{ padding: '6px 14px', borderRadius: 8, border: 'none', background: '#059669', color: '#FFF', cursor: 'pointer', fontSize: 12.5, fontWeight: 700 }}>Kaydet</button>
+                                  <button type="button" onClick={() => setDuzenlenenKey(null)} style={{ padding: '8px 14px', borderRadius: 9, border: '1px solid #CBD5E1', background: '#FFF', cursor: 'pointer', fontSize: 12.5, fontWeight: 600 }}>İptal</button>
+                                  <button type="button" disabled={yukleniyor} onClick={() => duzenlemeKaydet(item)} style={{ padding: '8px 16px', borderRadius: 9, border: 'none', background: '#059669', color: '#FFF', cursor: 'pointer', fontSize: 12.5, fontWeight: 700 }}>
+                                    {yukleniyor ? 'Kaydediliyor...' : 'Kaydet'}
+                                  </button>
                                 </div>
                               </div>
                             ) : (
@@ -3065,7 +3349,10 @@ export default function Finans() {
 
                                 {/* Kart Alt Aksiyon Çubuğu */}
                                 <div className="finans-aksiyon-bar">
-                                  {/* Satır 1 (Mobilde Yarı Yarıya): Muhasebeye İşlendi + Paylaş */}
+                                  {/* Satır 1 (Mobilde Yarı Yarıya): Paylaşıldı/Paylaşılmadı + Paylaş (WhatsApp Sayacı) */}
+                                  {(() => {
+                                    const wpSayi = paylasimAdetGetir(paylasimSayaclari, item.key)
+                                    return (
                                   <div className="finans-aksiyon-ust">
                                     {item.kaynak !== 'danismanlik' ? (
                                       <button
@@ -3090,7 +3377,19 @@ export default function Finans() {
                                           gap: 5
                                         }}
                                       >
-                                        {item.muhasebePaylasim ? '✅ Muhasebeye İşlendi' : '🧾 Muhasebeye İşle'}
+                                        <span>{item.muhasebePaylasim ? '✅ Paylaşıldı' : '⏳ Paylaşılmadı'}</span>
+                                        {wpSayi > 0 && (
+                                          <span style={{
+                                            fontSize: 10.5,
+                                            fontWeight: 800,
+                                            padding: '1px 6px',
+                                            borderRadius: 999,
+                                            background: item.muhasebePaylasim ? 'rgba(255,255,255,0.22)' : '#FEF3C7',
+                                            color: item.muhasebePaylasim ? '#FFFFFF' : '#92400E',
+                                          }}>
+                                            💬 {wpSayi}
+                                          </span>
+                                        )}
                                       </button>
                                     ) : (
                                       <button
@@ -3121,14 +3420,14 @@ export default function Finans() {
                                         type="button"
                                         className="finans-paylas-btn"
                                         onClick={() => universalPaylasTetikle(item)}
-                                        title="Paylaş (WhatsApp, Telegram, E-posta, Kopyala, Sistem Paylaşımı)"
+                                        title={wpSayi > 0 ? `WhatsApp'ta ${wpSayi} kez paylaşıldı` : 'Muhasebe ile Paylaş (WhatsApp, Telegram, E-posta)'}
                                         style={{
                                           width: '100%',
                                           padding: '6px 12px',
                                           borderRadius: 9,
-                                          border: paylasMenuKey === item.key ? '1.5px solid #0284C7' : '1px solid #CBD5E1',
-                                          background: paylasMenuKey === item.key ? '#E0F2FE' : '#F8FAFC',
-                                          color: '#0F172A',
+                                          border: paylasMenuKey === item.key ? '1.5px solid #0284C7' : (wpSayi > 0 ? '1px solid #86EFAC' : '1px solid #CBD5E1'),
+                                          background: paylasMenuKey === item.key ? '#E0F2FE' : (wpSayi > 0 ? '#F0FDF4' : '#F8FAFC'),
+                                          color: wpSayi > 0 ? '#166534' : '#0F172A',
                                           fontSize: 12,
                                           fontWeight: 700,
                                           cursor: 'pointer',
@@ -3138,7 +3437,19 @@ export default function Finans() {
                                           gap: 5
                                         }}
                                       >
-                                        📤 Paylaş
+                                        <span>📤 Paylaş</span>
+                                        {wpSayi > 0 && (
+                                          <span style={{
+                                            fontSize: 10.5,
+                                            fontWeight: 800,
+                                            padding: '1px 6px',
+                                            borderRadius: 999,
+                                            background: '#25D366',
+                                            color: '#FFFFFF',
+                                          }}>
+                                            {wpSayi}x
+                                          </span>
+                                        )}
                                       </button>
 
                                       {paylasMenuKey === item.key && (
@@ -3148,7 +3459,7 @@ export default function Finans() {
                                             bottom: 'calc(100% + 6px)',
                                             right: 0,
                                             zIndex: 60,
-                                            minWidth: 195,
+                                            minWidth: 205,
                                             background: '#FFFFFF',
                                             border: '1px solid #CBD5E1',
                                             borderRadius: 12,
@@ -3163,11 +3474,13 @@ export default function Finans() {
                                             type="button"
                                             onClick={() => {
                                               window.open('https://wa.me/?text=' + encodeURIComponent(paylasMetniOlustur(item, true)), '_blank')
+                                              whatsappPaylasimiKaydet(item)
                                               setPaylasMenuKey(null)
                                             }}
-                                            style={{ textAlign: 'left', padding: '7px 10px', borderRadius: 8, border: 'none', background: '#F0FDF4', color: '#166534', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                                            style={{ textAlign: 'left', padding: '7px 10px', borderRadius: 8, border: 'none', background: '#F0FDF4', color: '#166534', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                                           >
-                                            📱 WhatsApp
+                                            <span>📱 WhatsApp</span>
+                                            {wpSayi > 0 && <span style={{ fontSize: 11, color: '#15803D' }}>{wpSayi} kez</span>}
                                           </button>
                                           <button
                                             type="button"
@@ -3210,8 +3523,10 @@ export default function Finans() {
                                       )}
                                     </div>
                                   </div>
+                                    )
+                                  })()}
 
-                                  {/* Satır 2 (En Alt Satır): Belge Ekle, Panodan Ekle, Düzenle, Sil */}
+                                  {/* Satır 2 (En Alt Satır): Belge Ekle, Belge Tara, Panodan Ekle, Düzenle, Sil */}
                                   <div className="finans-aksiyon-alt">
                                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                                       {item.belgeUrl ? (
@@ -3225,16 +3540,24 @@ export default function Finans() {
                                       ) : item.kaynak !== 'virman' && (
                                         <>
                                           <label style={{ padding: '4px 10px', borderRadius: 8, border: '1px dashed #CBD5E1', background: '#F8FAFC', color: '#64748B', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}>
-                                            + Belge Ekle
-                                            <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => sonradanBelgeYukle(item, e.target.files?.[0])} />
+                                            🖼️ Arşiv
+                                            <input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={(e) => { sonradanBelgeYukle(item, e.target.files?.[0]); e.target.value = '' }} />
                                           </label>
+                                          <button
+                                            type="button"
+                                            onClick={() => setTarayiciHedef({ onTarandi: (file) => sonradanBelgeYukle(item, file) })}
+                                            title="Kamerayla belge tara ve bu kayda ekle"
+                                            style={{ padding: '4px 10px', borderRadius: 8, border: '1px dashed #5EEAD4', background: '#F0FDFA', color: '#0F766E', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                                          >
+                                            📄 Tara
+                                          </button>
                                           <button
                                             type="button"
                                             onClick={() => panodanGorselYapistir((file) => sonradanBelgeYukle(item, file))}
                                             title="Kopyalanmış panodaki görseli bu kayda ekle"
                                             style={{ padding: '4px 10px', borderRadius: 8, border: '1px dashed #93C5FD', background: '#EFF6FF', color: '#1D4ED8', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
                                           >
-                                            📋 Panodan Ekle
+                                            📋 Yapıştır
                                           </button>
                                         </>
                                       )}
@@ -3321,6 +3644,25 @@ export default function Finans() {
           </div>
         </div>
       )}
+      {/* BELGE TARAYICI MODALI */}
+      <BelgeTarayici
+        acik={Boolean(tarayiciHedef)}
+        onKapat={() => setTarayiciHedef(null)}
+        onTarandi={(file) => {
+          tarayiciHedef?.onTarandi?.(file)
+          setTarayiciHedef(null)
+        }}
+      />
+
+      {/* MOBİL PANO YAPIŞTIRMA MODALI */}
+      <MobilPanoYapistirModal
+        acik={Boolean(panoModalHedef)}
+        onKapat={() => setPanoModalHedef(null)}
+        onGorsel={(file) => {
+          panoModalHedef?.onGorsel?.(file)
+          setPanoModalHedef(null)
+        }}
+      />
     </div>
   )
 }

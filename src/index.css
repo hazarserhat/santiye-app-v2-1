@@ -8168,8 +8168,19 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
 }
 .finans-filtre-satiri {
   display: grid;
-  grid-template-columns: 2fr 1.2fr 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+.finans-filtre-satiri select,
+.finans-filtre-satiri input {
+  min-width: 0;
+  width: 100%;
+}
+.finans-tip-strip {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
 }
 .finans-tek-satir-strip {
   display: flex;
@@ -8304,8 +8315,12 @@ input[type="date"], input[type="datetime-local"], input[type="month"] {
     grid-template-columns: 1fr 1fr;
     gap: 6px;
   }
-  .finans-filtre-satiri > input {
-    grid-column: 1 / -1;
+  .finans-tip-strip {
+    gap: 5px;
+  }
+  .finans-tip-strip > button {
+    padding: 5px 9px !important;
+    font-size: 11.5px !important;
   }
   .finans-tek-satir-strip {
     flex-wrap: nowrap;
