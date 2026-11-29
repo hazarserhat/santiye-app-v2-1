@@ -252,6 +252,7 @@ export default function Finans() {
   const [ycBagliImalatId, setYcBagliImalatId] = useState('')
   const [ycMahsupMu, setYcMahsupMu] = useState(true)
   const [ycFiilenOdenen, setYcFiilenOdenen] = useState('')
+  const [ycTablodaGizli, setYcTablodaGizli] = useState(false)
   const [ycYeniImalatAcik, setYcYeniImalatAcik] = useState(false)
   const [ycYeniImalatAd, setYcYeniImalatAd] = useState('')
   const [ycYeniImalatTutar, setYcYeniImalatTutar] = useState('')
@@ -978,6 +979,7 @@ export default function Finans() {
       bagli_taseron_ad: seciliImalat ? (seciliImalat.firma_kisi || '') : '',
       mahsup_taseron_adina: Boolean(seciliImalat && ycMahsupMu),
       fiilen_odenen_kisi: isHarcamaModu ? ycFiilenOdenen.trim() : '',
+      tabloda_gizli: Boolean(isHarcamaModu && ycTablodaGizli),
       kayit_tarihi: new Date().toISOString()
     }
 
@@ -998,6 +1000,7 @@ export default function Finans() {
     setYcBagliImalatId('')
     setYcMahsupMu(true)
     setYcFiilenOdenen('')
+    setYcTablodaGizli(false)
     setYcTarih(bugun())
     setYukleniyor(false)
   }
@@ -1028,6 +1031,7 @@ export default function Finans() {
       }
     })
     setYcBagliImalatId(yeniId)
+    setYcTablodaGizli(true)
     setYcYeniImalatAd('')
     setYcYeniImalatTutar('')
     setYcYeniImalatFirma('')
@@ -2794,7 +2798,15 @@ export default function Finans() {
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
                             <div>
                               <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 3 }}>İlgili İmalat / Anlaşma (Opsiyonel)</label>
-                              <select value={ycBagliImalatId} onChange={(e) => setYcBagliImalatId(e.target.value)} style={INPUT_STIL}>
+                              <select
+                                value={ycBagliImalatId}
+                                onChange={(e) => {
+                                  const val = e.target.value
+                                  setYcBagliImalatId(val)
+                                  setYcTablodaGizli(Boolean(val))
+                                }}
+                                style={INPUT_STIL}
+                              >
                                 <option value="">— Anlaşmaya bağlı değil (Normal harcama) —</option>
                                 {aktifYcImalatlar.map((im) => {
                                   const t = imalatAnlasmaTutariGetir(im)
@@ -2849,6 +2861,30 @@ export default function Finans() {
                               )}
                             </>
                           )}
+
+                          <label style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: 8,
+                            padding: '8px 10px',
+                            borderRadius: 9,
+                            background: ycTablodaGizli ? '#EFF6FF' : '#FFFFFF',
+                            border: `1px solid ${ycTablodaGizli ? '#93C5FD' : '#E2E8F0'}`,
+                            cursor: 'pointer'
+                          }}>
+                            <input
+                              type="checkbox"
+                              checked={ycTablodaGizli}
+                              onChange={(e) => setYcTablodaGizli(e.target.checked)}
+                              style={{ width: 16, height: 16, marginTop: 1, accentColor: '#2563EB', flexShrink: 0 }}
+                            />
+                            <span style={{ fontSize: 12, color: '#1E293B', lineHeight: 1.4 }}>
+                              <strong>🙈 Müşteri Tablosunda Gizle (Anlaşma Gereği Ödeme)</strong>
+                              <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>
+                                {aktifYcProje.musteri_adi} ile paylaşılan tabloda ve %15 hesapta görünmez; sadece Timeline&apos;da, Muhasebe paylaşımında ve İmalat Anlaşma bakiyesinde takip edilir.
+                              </span>
+                            </span>
+                          </label>
                         </div>
                       )
                     })()}
@@ -3496,12 +3532,12 @@ export default function Finans() {
                                     </div>
 
                                     {/* Taşeron Adına Ödeme (Mahsup) / Anlaşma Özeti */}
-                                    {item.mahsupBilgi && (
+                                    {(item.mahsupBilgi || item.ham?.tabloda_gizli) && (
                                       <div style={{
                                         fontSize: 11.5,
-                                        background: item.mahsupBilgi.isMahsup ? '#FFFBEB' : '#ECFDF5',
-                                        border: `1px solid ${item.mahsupBilgi.isMahsup ? '#FCD34D' : '#A7F3D0'}`,
-                                        color: item.mahsupBilgi.isMahsup ? '#92400E' : '#065F46',
+                                        background: item.mahsupBilgi?.isMahsup ? '#FFFBEB' : '#EFF6FF',
+                                        border: `1px solid ${item.mahsupBilgi?.isMahsup ? '#FCD34D' : '#BFDBFE'}`,
+                                        color: item.mahsupBilgi?.isMahsup ? '#92400E' : '#1E40AF',
                                         padding: '6px 10px',
                                         borderRadius: 9,
                                         display: 'flex',
@@ -3510,21 +3546,38 @@ export default function Finans() {
                                         alignItems: 'center',
                                         lineHeight: 1.35
                                       }}>
-                                        <strong>
-                                          {item.mahsupBilgi.isMahsup ? '⚡ Taşeron Adına Mahsup:' : '🔨 Anlaşmalı İmalat:'}{' '}
-                                          {item.mahsupBilgi.imalatAd}
-                                          {item.mahsupBilgi.taseronAd ? ` (${item.mahsupBilgi.taseronAd})` : ''}
-                                        </strong>
-                                        {item.mahsupBilgi.anlasmaTutari > 0 && (
+                                        {item.mahsupBilgi && (
+                                          <>
+                                            <strong>
+                                              {item.mahsupBilgi.isMahsup ? '⚡ Taşeron Adına Mahsup:' : '🔨 Anlaşmalı İmalat:'}{' '}
+                                              {item.mahsupBilgi.imalatAd}
+                                              {item.mahsupBilgi.taseronAd ? ` (${item.mahsupBilgi.taseronAd})` : ''}
+                                            </strong>
+                                            {item.mahsupBilgi.anlasmaTutari > 0 && (
+                                              <span style={{
+                                                background: '#FFFFFF',
+                                                border: '1px solid rgba(0,0,0,0.08)',
+                                                padding: '1px 7px',
+                                                borderRadius: 999,
+                                                fontWeight: 800,
+                                                color: item.mahsupBilgi.kalanBakiye < 0 ? '#DC2626' : '#047857'
+                                              }}>
+                                                Kalan: {paraFormatla(item.mahsupBilgi.kalanBakiye)} ₺ / {paraFormatla(item.mahsupBilgi.anlasmaTutari)} ₺
+                                              </span>
+                                            )}
+                                          </>
+                                        )}
+                                        {item.ham?.tabloda_gizli && (
                                           <span style={{
                                             background: '#FFFFFF',
-                                            border: '1px solid rgba(0,0,0,0.08)',
+                                            border: '1px solid #93C5FD',
+                                            color: '#1D4ED8',
                                             padding: '1px 7px',
                                             borderRadius: 999,
-                                            fontWeight: 800,
-                                            color: item.mahsupBilgi.kalanBakiye < 0 ? '#DC2626' : '#047857'
+                                            fontSize: 10.5,
+                                            fontWeight: 800
                                           }}>
-                                            Kalan: {paraFormatla(item.mahsupBilgi.kalanBakiye)} ₺ / {paraFormatla(item.mahsupBilgi.anlasmaTutari)} ₺
+                                            🙈 Müşteri Tablosunda Gizli
                                           </span>
                                         )}
                                       </div>

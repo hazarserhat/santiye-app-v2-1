@@ -104,6 +104,7 @@ export default function Danismanliklar() {
   const [yeniBagliImalatId, setYeniBagliImalatId] = useState('')
   const [yeniMahsupMu, setYeniMahsupMu] = useState(true)
   const [yeniFiilenOdenen, setYeniFiilenOdenen] = useState('')
+  const [yeniTablodaGizli, setYeniTablodaGizli] = useState(false)
 
   // Düzenleme State'i (Cari)
   const [duzenlenenCariId, setDuzenlenenCariId] = useState(null)
@@ -196,6 +197,11 @@ export default function Danismanliklar() {
     return veri.cariKayitlar?.[aktifProje.id] || []
   }, [veri, aktifProje.id])
 
+  // Müşteriyle paylaşılan Cari Cetvel, Mutabakat, %15 Kâr ve Excel'de yalnızca gizli olmayan kayıtlar görünür
+  const tablodaGorunenCariListesi = useMemo(() => {
+    return aktifCariListesi.filter((r) => !r.tabloda_gizli)
+  }, [aktifCariListesi])
+
   const aktifImalatListesi = useMemo(() => {
     return veri.imalatKayitlar?.[aktifProje.id] || []
   }, [veri, aktifProje.id])
@@ -206,11 +212,11 @@ export default function Danismanliklar() {
 
   const karOrani = Number(aktifProje.kar_payi_orani ?? 15)
 
-  // Kümülatif hesaplamalı Cari Satırlar
+  // Kümülatif hesaplamalı Cari Satırlar (Müşteri Tablosu)
   const hesaplanmisCariSatirlar = useMemo(() => {
     let kumHarcama = 0
     let kumTahsilat = 0
-    return aktifCariListesi.map((satir, idx) => {
+    return tablodaGorunenCariListesi.map((satir, idx) => {
       const resmiGider = Number(satir.resmi_harcama) || 0
       const gayriresmiGider = Number(satir.gayriresmi_harcama) || 0
       const satirGiderToplam = resmiGider + gayriresmiGider
@@ -233,16 +239,16 @@ export default function Danismanliklar() {
         bakiyeKarsiz
       }
     })
-  }, [aktifCariListesi])
+  }, [tablodaGorunenCariListesi])
 
-  // Genel Özet Hesaplamaları
+  // Genel Özet Hesaplamaları (Müşteri Tablosu)
   const genelOzet = useMemo(() => {
     let toplamResmiHarcama = 0
     let toplamGayriresmiHarcama = 0
     let toplamTahsilatResmi = 0
     let toplamTahsilatElden = 0
 
-    aktifCariListesi.forEach((r) => {
+    tablodaGorunenCariListesi.forEach((r) => {
       toplamResmiHarcama += Number(r.resmi_harcama) || 0
       toplamGayriresmiHarcama += Number(r.gayriresmi_harcama) || 0
       toplamTahsilatResmi += Number(r.tahsilat_resmi) || 0
@@ -274,7 +280,7 @@ export default function Danismanliklar() {
       netBakiyeKarsiz,
       netBakiyeKarDahil
     }
-  }, [aktifCariListesi, karOrani])
+  }, [tablodaGorunenCariListesi, karOrani])
 
   // Filtrelenmiş Cari Liste
   const filtrelenmisCariSatirlar = useMemo(() => {
@@ -489,6 +495,7 @@ export default function Danismanliklar() {
       bagli_taseron_ad: seciliImalat ? (seciliImalat.firma_kisi || '') : '',
       mahsup_taseron_adina: Boolean(seciliImalat && yeniMahsupMu),
       fiilen_odenen_kisi: isHarcamaModu ? yeniFiilenOdenen.trim() : '',
+      tabloda_gizli: Boolean(isHarcamaModu && yeniTablodaGizli),
       kayit_tarihi: new Date().toISOString()
     }
 
@@ -511,6 +518,7 @@ export default function Danismanliklar() {
     setYeniBagliImalatId('')
     setYeniMahsupMu(true)
     setYeniFiilenOdenen('')
+    setYeniTablodaGizli(false)
     setYukleniyor(false)
     setFormAcik(false)
   }
@@ -737,7 +745,7 @@ export default function Danismanliklar() {
       } Arası`
     }
 
-    const satirlariFiltrele = aktifCariListesi.filter((r) => {
+    const satirlariFiltrele = tablodaGorunenCariListesi.filter((r) => {
       if (basTarih && (r.tarih || '') < basTarih) return false
       if (bitTarih && (r.tarih || '') > bitTarih) return false
       return true
@@ -777,7 +785,7 @@ export default function Danismanliklar() {
       karDahilBakiye,
       satirlar: satirlariFiltrele
     }
-  }, [aktifCariListesi, mutabakatDonemSecimi, mutabakatBaslangic, mutabakatBitis, karOrani])
+  }, [tablodaGorunenCariListesi, mutabakatDonemSecimi, mutabakatBaslangic, mutabakatBitis, karOrani])
 
   // WhatsApp Mutabakat Metni Üret
   const mutabakatWpMetniUret = () => {
@@ -1459,7 +1467,7 @@ export default function Danismanliklar() {
         }}
       >
         {[
-          { id: 'cari', etiket: `📒 Cari Hesap & Harcamalar (${aktifCariListesi.length})` },
+          { id: 'cari', etiket: `📒 Cari Hesap & Harcamalar (${tablodaGorunenCariListesi.length})` },
           { id: 'mutabakat', etiket: '🤝 Mutabakat Merkezi & WhatsApp Raporu' },
           { id: 'imalat', etiket: `🏗️ İmalat Detay & Birim Fiyatlar (${aktifImalatListesi.length})` },
           { id: 'notlar', etiket: `📝 Çalışma Notlarımız (${aktifNotListesi.length})` }
@@ -2236,7 +2244,15 @@ export default function Danismanliklar() {
                           </div>
                           <div>
                             <label style={{ fontSize: 11, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>🔨 Bağlı İmalat / Anlaşma</label>
-                            <select value={yeniBagliImalatId} onChange={(e) => setYeniBagliImalatId(e.target.value)} style={ORTAK_INPUT_STIL}>
+                            <select
+                              value={yeniBagliImalatId}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                setYeniBagliImalatId(val)
+                                setYeniTablodaGizli(Boolean(val))
+                              }}
+                              style={ORTAK_INPUT_STIL}
+                            >
                               <option value="">— Anlaşmaya bağlı değil —</option>
                               {aktifImalatListesi.map((im) => {
                                 const t = imalatAnlasmaTutariGetir(im)
@@ -2289,6 +2305,30 @@ export default function Danismanliklar() {
                             )}
                           </>
                         )}
+
+                        <label style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          padding: '8px 10px',
+                          borderRadius: 9,
+                          background: yeniTablodaGizli ? '#EFF6FF' : '#FFFFFF',
+                          border: `1px solid ${yeniTablodaGizli ? '#93C5FD' : '#E2E8F0'}`,
+                          cursor: 'pointer'
+                        }}>
+                          <input
+                            type="checkbox"
+                            checked={yeniTablodaGizli}
+                            onChange={(e) => setYeniTablodaGizli(e.target.checked)}
+                            style={{ width: 16, height: 16, marginTop: 1, accentColor: '#2563EB', flexShrink: 0 }}
+                          />
+                          <span style={{ fontSize: 12, color: '#1E293B', lineHeight: 1.4 }}>
+                            <strong>🙈 Müşteri Tablosunda Gizle (Anlaşma Gereği / Dahili Ödeme)</strong>
+                            <span style={{ display: 'block', fontSize: 11, color: '#64748B' }}>
+                              {aktifProje.musteri_adi} ile paylaşılan Cari Cetvel, Mutabakat ve %15 hesaba eklenmez; yalnızca Finans Timeline, Muhasebe paylaşımı ve İmalat Anlaşma bakiyesinde görünür.
+                            </span>
+                          </span>
+                        </label>
                       </div>
                     )
                   })()}

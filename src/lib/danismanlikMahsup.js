@@ -122,6 +122,10 @@ export function mahsupWhatsappMetniOlustur({
     )
   }
 
+  if (kayit.tabloda_gizli) {
+    satirlar.push('🙈 *Not:* Anlaşma gereği ödeme olduğu için müşteri cari tablosunda gizlidir.')
+  }
+
   if (kayit.not_metni) {
     satirlar.push(`🗒️ *Ek Not:* ${kayit.not_metni}`)
   }
