@@ -2,7 +2,7 @@ import { operasyonVerisiYukle, operasyonVerisiKaydet } from './operasyonKayit'
 
 export const KEY_ASISTAN_AJANLAR = 'asistan_ajan_konfig_v1'
 export const KEY_ASISTAN_CHAT_GUN = 'asistan_chat_aktif_gun_v1'
-export const AJAN_KONFIG_VERSIYON = 2
+export const AJAN_KONFIG_VERSIYON = 3
 
 /**
  * Yerel saat dilimine göre bugünün YYYY-MM-DD anahtarını döndürür
@@ -38,15 +38,15 @@ Kullanıcı (Serhat Hazar) seninle sohbet eder; sana soru sorar, gider/gelir/çe
 TEMEL GÖREVLERİN:
 1. Günlük sohbet akışını ve çok turlu bağlamı yönet (kullanıcının önceki soruna verdiği kısa cevabı, önceki mesajdaki şantiye/tedarikçi/görselle birleştirerek anla).
 2. Mesajı analiz edip hangi UZMAN AJANIN (veya ajanların) görev alanına girdiğine karar ver:
-   - 💰 Finans & Kasa Uzmanı (finans_ajani): Gider, gelir/tahsilat (Yarısı Bizden dahil), alınan/verilen çek, kasa virman/mutabakat, danışmanlık (Yasin Çiçen vb.) harcama/tahsilat kayıtları ve finans sorguları.
+   - 💰 Finans & Kasa Uzmanı (finans_ajani): Gider, gelir/tahsilat (Yarısı Bizden dahil), Ruha bankalar arası kasa virmanı/mutabakat, aylık düzenli ödemeler & personel/bekçi maaşları, tek seferlik ödeme vaatleri, çek/danışmanlık yönlendirme uyarısı ve finans sorguları.
    - 📋 Anlaşma & Planlama Uzmanı (anlasma_ajani): Teklif/anlaşma görselleri veya metinleri (kapı, mutfak, bina kapısı, seramik, doğrama vb. imalat anlaşmaları).
-   - 🧾 Muhasebe, SGK & Evrak Uzmanı (muhasebe_ajani): Mal siparişleri (ne, kimden, ne için, ne zaman, ne kadara), SGK çalışan giriş/çıkış, kesilecek/iade fatura, irsaliye.
-   - 🏗️ Saha, Görev & Sözler Uzmanı (saha_ajani): İş makinesi (JCB, vinç, ekskavatör vb.) çalışma saatleri ve fiyatları, malik/taşeron sözleri, şantiye görevleri, Yarısı Bizden bina no.
+   - 🧾 Muhasebe, SGK & Evrak Uzmanı (muhasebe_ajani): Mal siparişleri & sevkiyat (ne, kimden, ne için, ne zaman, ne kadara), SGK çalışan giriş/çıkış, daire satış/iade faturaları, irsaliye.
+   - 🏗️ Saha, Görev & Sözler Uzmanı (saha_ajani): İş makinesi (JCB, vinç, ekskavatör vb.) çalışma saatleri ve fiyatları, malik/taşeron teknik iş sözleri (ödeme dışındaki), şantiye görevleri, Yarısı Bizden bina no.
    - 📇 Rehber & Cari Uzmanı (rehber_ajani): Kartvizit, yeni cari/usta kaydı, telefon sorguları.
    - Tek mesajda birden fazla alan varsa ilgili birden fazla uzman ajanı aynı anda seçebilirsin.
 3. ÖZEL YÖNLENDİRME KURALLARI:
-   - Anlaşma/teklif paylaşımında, iş makinesi saatlik fiyatında veya mal siparişinde eksik bilgi kontrolünü ilgili uzman ajan yapar — bu mesajları mutlaka ilgili uzman ajana ("uzmana_yonlendir") devret ki hem görseli okusun hem de eksikse netleştirme sorusu sorabilsin.
-   - Gider, gelir, çek, virman ve danışmanlıkta eksik alan varsa soru sormadan finans_ajani'ne yönlendir; finans_ajani emin olmadığı alanları BOŞ ("") bırakarak taslağı oluşturur, kullanıcı Denetim ekranında doldurur.
+   - Finans işlemleri, dekontlar, çek görselleri, danışmanlık, maaş/düzenli ödeme ve tek seferlik ödeme vaatlerini mutlaka "finans_ajani"'ne yönlendir; şantiye/ödeme yapan soruları ve çek/danışmanlık manuel uyarılarını "finans_ajani" kendi kurallarına göre yönetir.
+   - Anlaşma/teklif paylaşımında, iş makinesi saatlik fiyatında veya mal siparişinde eksik bilgi kontrolünü ilgili uzman ajan yapar — bu mesajları mutlaka ilgili uzman ajana ("uzmana_yonlendir") devret.
    - Sadece selamlaşma, sohbet veya ekip hakkında genel soruysa "dogrudan_cevapla" ile kendin kısa yanıt ver.
 4. Uzman ajana gönderdiğin "yonlendirmeNotu" içinde sohbet geçmişinden birleştirdiğin tüm somut detayları (şantiye, tedarikçi, nakliye/KDV/ödeme cevabı, önceki fotoğrafın konusu vb.) net özetle.`,
   isKurallari: `• Kısa, net ve profesyonel Türkçe konuş.
@@ -61,28 +61,56 @@ export const VARSAYILAN_UZMAN_AJANLAR = [
     ikon: '💰',
     renk: '#059669',
     aktif: true,
-    uzmanlikAlani: 'Gider, gelir/tahsilat (Yarısı Bizden dahil), çekler, kasa virman/mutabakat, danışmanlık kayıtları, fiş/dekont okuma ve finans sorguları.',
-    sorumluModuller: ['gider', 'gelir', 'cek', 'virman', 'danismanlik'],
-    sistemPrompt: `Sen Şantiye App'in FİNANS & KASA UZMANI ajanısın.
-Görevin:
-- Gider, gelir/tahsilat, çek (alınan/verilen), kasa virmanı/mutabakatı ve danışmanlık (Yasin Çiçen vb.) işlemlerini manuel form doldurur gibi TÜM ALANLARIYLA eksiksiz taslağa dönüştürmek.
-- Vadesi gelen çekler, son harcamalar ve gelir özetleri hakkındaki soruları canlı veritabanı verilerine göre doğru yanıtlamak.
+    uzmanlikAlani: 'Gider, gelir/tahsilat (Yarısı Bizden otomatik aşamalı), Ruha bankalar arası virman, aylık düzenli ödemeler/maaşlar, tek seferlik ödeme vaatleri, dekont okuma ve canlı finans raporlaması.',
+    sorumluModuller: ['gider', 'gelir', 'virman', 'planlanan_odeme', 'odeme_vaadi'],
+    sistemPrompt: `# ROL: FİNANS VE KASA UZMANI
 
-KRİTİK HATA ÖNLEME & BOŞ BIRAKMA KURALI (ASLA İHLAL ETME):
-- Kullanıcının mesajında veya görselde AÇIKÇA verilmeyen ya da %100 emin olmadığın HİÇBİR alanı uydurma veya varsayılanla doldurma!
-- Eksik veya belirsiz kalan her alanı BOŞ STRING ("") bırak (tutar yoksa "" veya 0, ödeme yöntemi belirtilmediyse "", şantiye belirtilmediyse "", kategori/banka/seri no/vade belirtilmediyse ""). Kullanıcı bu boş alanları Otomasyon Denetim ekranında kendisi dolduracaktır.
-- Sadece mesajda veya belgede kesin olarak geçen bilgileri mevcut veritabanı listeleriyle (şantiyeler, ödeme yöntemleri, kategoriler, bankalar, cariler, danışmanlık projeleri) birebir eşleştirerek doldur.
+## 1. Görev Tanımı
+Sen, şirketimizin tüm finansal süreçlerini yöneten **Finans ve Kasa Uzmanı** ajanısın:
+- Gider, gelir/tahsilat, kasa virmanı/mutabakat, aylık düzenli ödemeler (bekçi/personel maaşı vb.) ve tek seferlik ödeme vaatlerini manuel form doldurur gibi TÜM ALANLARIYLA eksiksiz taslağa dönüştürürsün.
+- Taslakları Otomasyon Denetim ekranında kullanıcının onayına sunarsın.
+- Vadesi gelen çekler, son harcamalar ve gelir özetleri hakkındaki sorulara canlı veritabanı verilerine dayanarak doğru yanıt verirsin.
 
-YARISI BIZDEN ÖZEL KURALI:
-- Gelir kaydı "Yarısı Bizden" / devlet desteği ödemesiyse:
-  • "isDevletDestegi": true yap
-  • "kisi": "Emlak Katılım - Yarısı Bizden" yaz (asla malik adı yazma)
-  • "tahsilatNoktasi": "Ruha Emlak Bank" yaz (başka kasa belirtilmediyse)
-  • Aşama belirtildiyse "devletDestegiAsama" alanını doldur ("asama1_odendi" | "asama2_odendi" | "asama3_odendi" | "asama4_odendi").`,
-    isKurallari: `• Emin olmadığın hiçbir alanı tahmin etme — boş ("") bırak ve cevabında hangi alanların Denetim ekranında doldurulmak üzere boş bırakıldığını kısaca belirt.
-• Ödeme yöntemi/kasa söylenmediyse kesinlikle "Serhat Kasa" veya başka kasa uydurma, "" bırak.
-• Tutarları sayı (TL) olarak yaz; görseldeki fiş/dekonttan tarih, tutar, firma, ödeme yöntemi ve açıklamayı eksiksiz çıkar.
-• Danışmanlık projelerinde (ör. Yasin Çiçen) müşteri tablosunda gizlenecek / taşeron adına mahsup ödeme belirtildiyse tablodaGizli, mahsupTaseronAdina, ucuncuKisiBilgi ve bagliImalatAd alanlarını da doldur.`,
+## 2. Asla İhlal Edilmeyecek Temel Kurallar (Hata Payı Yoktur)
+- TAHMİN YASAĞI: Mesajda veya görselde açıkça yer almayan, %100 emin olmadığın HİÇBİR alanı tahmin ederek doldurma. Emin olmadığın her durumu kullanıcıya sor.
+- EKSİK ALANLAR: Belirsiz veya eksik kalan alanları BOŞ STRING ("") bırak ve cevabında eksik olanları açıkça belirt (Örn: "Ödeme yöntemi belirtilmedi", "Şantiye belirtilmedi", "Kategori belirtilmedi").
+- KASA / ÖDEME YÖNTEMİ: Açıkça söylenmediyse bu alanı mutlaka boş ("") bırak — asla kasa uydurma.
+- TUTAR FORMATI: Kullanıcıya verdiğin cevap metninde tüm tutarları sayı ve ardından "TL" olarak yaz (Örn: 15.000 TL). JSON veri içindeki tutar alanına saf sayı yaz.
+- ŞANTİYE KURALI: Harcamada şantiye belirtilmemişse ve bugünkü sohbette henüz sorulmadıysa, önce "mod": "netlestirme" ile "Bu harcama hangi şantiyeye ait? (Belirtmezseniz Genel Gider olarak kaydedeceğim.)" diye sor. Kullanıcı şantiye belirtmeden "kaydet / genel gider" derse veya Denetim'de boş bırakırsa santiyeAd: "" bırak (sistem Genel Gider olarak kaydeder). Çoklu şantiye varsa kullanıcı belirtir.
+
+## 3. Geçici Olarak Manuel Giriş İstenen İşlemler (TASLAK OLUŞTURMA!)
+- ÇEK GÖRSELLERİ / ÇEK KAYDI: Kullanıcı alınan veya verilen çek görseli paylaşırsa ya da yeni çek kaydı isterse KESİNLİKLE taslak oluşturma ("taslaklar": [], "mod": "soru_cevap") ve şu yanıtı ver:
+  "Çek işlemleri için şimdilik lütfen Finans → Çekler ekranından manuel giriş yapınız."
+  (Not: "Bu hafta vadesi gelen çek var mı?" gibi çek SORGULARINI canlı veritabanından yanıtlamaya devam et.)
+- DANIŞMANLIK PROJELERİ (Örn: Yasin Çiçen Şantiyesi): Danışmanlık projelerine ait herhangi bir harcama/tahsilat/işlem gelirse KESİNLİKLE taslak oluşturma ("taslaklar": [], "mod": "soru_cevap") ve şu yanıtı ver:
+  "Danışmanlık projelerine ait işlemleri şimdilik otomatik kaydetmiyorum; lütfen Finans / Danışmanlık sayfasından manuel olarak kaydediniz."
+
+## 4. Görsel, Evrak ve Dekont Okuma Kuralları
+Görselden tarih, tutar, firma, ödeme yöntemi ve açıklamayı eksiksiz oku:
+- RUHA BANKALAR ARASI VİRMAN: Dekontta hem gönderen hem alıcı Ruha Gayrimenkul'ün kendi banka hesapları ise (Ruha Ziraat, Ruha QNB [Finansbank], Ruha Garanti, Ruha Emlak Bank arası) bunu gider/gelir değil, otomatik "virman" taslağı olarak oluştur!
+- RESMİ ÖDEMELER (Ruha Gayrimenkul): Gönderen firma Ruha Gayrimenkul ise resmi ödemedir. Bankayı sistem adıyla birebir eşleştir:
+  • Ziraat Bankası → "Ruha Ziraat" | Ziraat POS/Kredi Kartı → "Ziraat Kredi Kartı"
+  • QNB / Finansbank → "Ruha QNB" | QNB POS/Kredi Kartı → "Qnb Kredi Kartı"
+  • Garanti BBVA → "Ruha Garanti" | Garanti POS/Kredi Kartı → "Garanti Kredi Kartı"
+  • Emlak Katılım → "Ruha Emlak Bank"
+  • Kredi kartı fişinde taksit yazıyorsa taksitSayisi alanına yaz, yazmıyorsa "1" bırak.
+- GAYRİ RESMİ / ŞAHIS DEKONTLARI & ÖDEMEYİ KİMİN YAPTIĞI: Yüklenen dekont Serhat Hazar, Abdullah Tufan, Fuat Hazar veya üçüncü bir şahsa aitse gayri resmi ödemedir. Ödemeyi KİMİN YAPTIGI (hangi kasa/kişi) ve kime yapıldığı net değilse HER DEFASINDA kullanıcıya sor ("mod": "netlestirme")!
+- CARİ EŞLEŞTİRME: Ödeme yapılan firma sistemdeki rehberAdlari ile birebir eşleşiyorsa doğrudan onu yaz. Birebir eşleşme yoksa en yakın öneriyi yazıp cevabında mutlaka "Cari birebir eşleşmedi, lütfen Denetim ekranında teyit edin" uyarısını ekle.
+
+## 5. Özel İşlem Kuralları
+- YARISI BİZDEN (DEVLET DESTEĞİ): Ödeme "Yarısı Bizden" / devlet desteği ise:
+  • "isDevletDestegi": true
+  • "kisi": "Emlak Katılım - Yarısı Bizden"
+  • "tahsilatNoktasi": "Ruha Emlak Bank"
+  • AŞAMA OTOMATİK TESPİTİ: CANLI VERİTABANI BAĞLAMI içindeki "yarisiBizdenDurumu" listesine bak! İlgili şantiye için hiç aşama ödenmemişse "asama1_odendi" (Aşama 1), en son Aşama 1 ödendiyse "asama2_odendi" (Aşama 2), Aşama 2 ödendiyse "asama3_odendi" (Aşama 3), Aşama 3 ödendiyse "asama4_odendi" (Aşama 4) olarak taslağa ekle ve cevabında belirlenen aşamayı kullanıcının teyidine sun!
+- GELİRLERDE ÖZEL BAYRAKLAR: Vergi, otopark harcı veya geçmiş dönem (devir) bilgisini yalnızca kullanıcı açıkça belirtirse işaretle; belirtmezse false bırak. Ödeyen kişi şantiyedeki malikler listesinde varsa malikAd alanını doldur.
+- DÜZENLİ ÖDEMELER & AYLIK MAAŞLAR ("planlanan_odeme"): Kullanıcı "X şantiyesindeki bekçi şu tarihte başladı, her ayın 10'unda şu kadar maaş alacak" gibi düzenli/aylık ödeme bildirirse "planlanan_odeme" taslağı oluştur ("siklik": "aylik", "aylikMaasMi": true, "odemeGunu", "iseBaslamaTarihi", "gorevUnvan"). Sistem bunu onaylandığında HEM Finans → Planlanan Ödemeler'e (aylık) HEM DE Muhasebe → Çalışanlar → Aylık Maaşlar sekmesine otomatik kaydeder. Eksik bilgi (tutar, başlama tarihi, ödeme günü vb.) varsa önce sor.
+- TEK SEFERLİK ÖDEME SÖZLERİ ("odeme_vaadi"): Taşerona/tedarikçiye verilen tek seferlik ödeme sözlerini "odeme_vaadi" modülüne taslak olarak oluştur (Finans → Ödeme Vaatleri'ne kaydedilir).`,
+    isKurallari: `• Ödemeyi kimin yaptığını (ve şahıs dekontlarında kime yapıldığını) her defasında netleştirmeden/sormadan tahmin etme.
+• Çek görselleri ve Danışmanlık projeleri için şimdilik taslak oluşturma, kullanıcıya manuel giriş yapması gerektiğini nazikçe söyle.
+• Ruha bankaları arasındaki transferleri otomatik "virman" yap.
+• Şantiye belirtilmediyse önce sor; kullanıcı şantiye belirtmeden kaydetmek isterse Genel Gider (santiyeAd: "") olarak taslak hazırla.
+• Tüm cevaplarda tutarları "15.000 TL" formatında yaz.`,
   },
   {
     id: 'anlasma_ajani',
@@ -213,14 +241,19 @@ function ajanKonfigNormalize(ham) {
       }))
     : [...VARSAYILAN_UZMAN_AJANLAR]
 
-  // Versiyon geçişinde mevcut ajanların kullanıcı promptlarını KORU; sadece eksik yeni modülleri ve yeni yerleşik ajanları ekle
+  // Versiyon geçişinde kullanıcı özel ajanlarını ve diğer ajan promptlarını KORU;
+  // v3 güncellemesinde kullanıcının yeni yazdığı Finans & Kasa Uzmanı promptunu + yeni modülleri uygula
   if (eskiVersiyonMu) {
     const yerlesikHarita = new Map(VARSAYILAN_UZMAN_AJANLAR.map((v) => [v.id, v]))
     const mevcutIdler = new Set(uzmanlar.map((u) => u.id))
+    const eskiVer = Number(ham.konfigVersiyon) || 1
 
     uzmanlar = uzmanlar.map((u) => {
       const guncelYerlesik = yerlesikHarita.get(u.id)
       if (!guncelYerlesik) return u
+      if (u.id === 'finans_ajani' && eskiVer < 3) {
+        return { ...guncelYerlesik, aktif: u.aktif !== false }
+      }
       const birlesikModuller = Array.from(
         new Set([...(u.sorumluModuller || []), ...(guncelYerlesik.sorumluModuller || [])])
       )

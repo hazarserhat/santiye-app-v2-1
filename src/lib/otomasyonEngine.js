@@ -37,6 +37,8 @@ export const HEDEF_MODUL_META = {
   gelir: { etiket: 'Finans → Gelirler', ikon: '💰', renk: '#15803D', bg: '#F0FDF4', border: '#BBF7D0' },
   cek: { etiket: 'Finans → Çekler', ikon: '🧾', renk: '#0369A1', bg: '#F0F9FF', border: '#BAE6FD' },
   virman: { etiket: 'Finans → Kasa Virman / Mutabakat', ikon: '🔄', renk: '#4F46E5', bg: '#EEF2FF', border: '#C7D2FE' },
+  planlanan_odeme: { etiket: 'Finans → Planlanan Ödemeler (Aylık / Maaş)', ikon: '📆', renk: '#059669', bg: '#ECFDF5', border: '#A7F3D0' },
+  odeme_vaadi: { etiket: 'Finans → Ödeme Vaatleri', ikon: '🤝', renk: '#D97706', bg: '#FFFBEB', border: '#FDE68A' },
   danismanlik: { etiket: 'Finans → Danışmanlık', ikon: '💼', renk: '#7C3AED', bg: '#F5F3FF', border: '#DDD6FE' },
   anlasma_planlama: { etiket: 'Yönetim → Anlaşma & Planlama', ikon: '📋', renk: '#0284C7', bg: '#E0F2FE', border: '#7DD3FC' },
   mal_siparis: { etiket: 'Muhasebe → Mal Siparişleri', ikon: '📦', renk: '#6D28D9', bg: '#F5F3FF', border: '#DDD6FE' },
@@ -186,13 +188,15 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
   // Temel bağlam (her zaman hızlı & eksiksiz referans listeleri)
   let temel = tazeMi ? baglamCache.temel : null
   if (!temel) {
-    const [taseronRes, odemeRes, katRes, bankaRes, kalemRes, binaRes, danismanlikVeri] = await Promise.all([
+    const [taseronRes, odemeRes, katRes, bankaRes, kalemRes, binaRes, ybRes, malikRes, danismanlikVeri] = await Promise.all([
       supabase.from('taseronlar').select('ad, firma, telefon').order('ad').limit(180),
       supabase.from('odeme_yontemleri').select('ad').order('ad'),
       supabase.from('masraf_kategorileri').select('ad').order('ad'),
       supabase.from('cek_bankalari').select('ad').order('ad'),
       supabase.from('planlama_kalemleri').select('ad').order('sira'),
       supabase.from('sistem_ayarlari').select('deger').eq('anahtar', KEY_BINA_NO).maybeSingle(),
+      supabase.from('yarisi_bizden_odemeleri').select('santiye_id, asama1_odendi, asama2_odendi, asama3_odendi, asama4_odendi'),
+      supabase.from('malikler').select('ad_soyad, santiye_id').order('ad_soyad').limit(180),
       danismanlikVerisiYukle(),
     ])
 
@@ -200,6 +204,28 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
     if (binaRes.data?.deger) {
       try { binaMap = JSON.parse(binaRes.data.deger) || {} } catch { /* ignore */ }
     }
+
+    const ybHarita = {}
+    ;(ybRes.data || []).forEach((row) => { ybHarita[row.santiye_id] = row })
+    const yarisiBizdenDurumu = santiyeler.map((s) => {
+      const r = ybHarita[s.id] || {}
+      const odenenler = [
+        r.asama1_odendi ? 'Aşama 1' : null,
+        r.asama2_odendi ? 'Aşama 2' : null,
+        r.asama3_odendi ? 'Aşama 3' : null,
+        r.asama4_odendi ? 'Aşama 4' : null,
+      ].filter(Boolean)
+      const siradakiAsama = !r.asama1_odendi
+        ? 'asama1_odendi'
+        : !r.asama2_odendi
+          ? 'asama2_odendi'
+          : !r.asama3_odendi
+            ? 'asama3_odendi'
+            : !r.asama4_odendi
+              ? 'asama4_odendi'
+              : 'tamamlandi'
+      return { santiye: s.ad, odenenler, siradakiAsama }
+    })
 
     temel = {
       bugun: bugun(),
@@ -209,6 +235,8 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
       cekBankalari: (bankaRes.data || []).map((b) => b.ad),
       planlamaKalemleri: (kalemRes.data || []).map((k) => k.ad),
       danismanlikProjeleri: (danismanlikVeri?.projeler || []).map((p) => `${p.ad} (Müşteri: ${p.musteri_adi})`),
+      yarisiBizdenDurumu,
+      malikler: (malikRes.data || []).map((m) => `${santiyeMap[m.santiye_id] || 'Genel'}: ${m.ad_soyad}`),
       rehberAdlari: (taseronRes.data || []).map((t) => t.firma || t.ad).filter(Boolean),
       rehberDetay: (taseronRes.data || [])
         .filter((t) => t.telefon)
@@ -228,6 +256,8 @@ async function canliBaglamTopla(santiyeler = [], detayGerekli = false) {
       cekBankalari: temel.cekBankalari,
       planlamaKalemleri: temel.planlamaKalemleri,
       danismanlikProjeleri: temel.danismanlikProjeleri,
+      yarisiBizdenDurumu: temel.yarisiBizdenDurumu,
+      malikler: temel.malikler.slice(0, 120),
       rehberAdlari: temel.rehberAdlari.slice(0, 140),
     }
   }
@@ -300,9 +330,11 @@ function dosyaToBase64(file) {
 
 const MODUL_SEMA_ACIKLAMA = {
   gider: '- "gider": { baslik, kisi, tutar (sayı veya ""), tarih (YYYY-MM-DD), santiyeAd (emin değilsen ""), kategori (masrafKategorileri listesinden veya ""), odemeYontemi (odemeYontemleri listesinden veya ""), taksitSayisi ("1" veya sayı), aciklama }',
-  gelir: '- "gelir": { baslik, kisi (Yarısı Bizden ise "Emlak Katılım - Yarısı Bizden", değilse ödeyen veya ""), tutar (sayı veya ""), tarih (YYYY-MM-DD), santiyeAd (emin değilsen ""), tahsilatNoktasi (Yarısı Bizden ise "Ruha Emlak Bank", değilse belirtilmediyse ""), isDevletDestegi (true/false), devletDestegiAsama ("asama1_odendi"|"asama2_odendi"|"asama3_odendi"|"asama4_odendi"|""), isVergiHarc (true/false), harcTuru ("genel"|"otopark"|""), gecmisDonem (true/false), aciklama }',
+  gelir: '- "gelir": { baslik, kisi (Yarısı Bizden ise "Emlak Katılım - Yarısı Bizden", değilse ödeyen veya ""), malikAd (malikler listesinden eşleşiyorsa, Yarısı Bizden ise ""), tutar (sayı veya ""), tarih (YYYY-MM-DD), santiyeAd (emin değilsen ""), tahsilatNoktasi (Yarısı Bizden ise "Ruha Emlak Bank", değilse belirtilmediyse ""), isDevletDestegi (true/false), devletDestegiAsama ("asama1_odendi"|"asama2_odendi"|"asama3_odendi"|"asama4_odendi"|""), isVergiHarc (true/false), harcTuru ("genel"|"otopark"|""), gecmisDonem (true/false), aciklama }',
   cek: '- "cek": { yon ("verilen"|"alinan"), odemeKonusu, santiyeAd (emin değilsen ""), kisi (verilende ödenen, alınanda ödeyen; emin değilsen ""), banka (cekBankalari listesinden veya ""), cekSeriNo (""), verilisTarihi (YYYY-MM-DD), cekVadesi (YYYY-MM-DD veya ""), tutar (sayı veya ""), aciklama }',
   virman: '- "virman": { tip ("virman"|"mutabakat_arti"|"mutabakat_eksi"), cikisNoktasi (belirtilmediyse ""), girisNoktasi (belirtilmediyse ""), tutar (sayı veya ""), tarih (YYYY-MM-DD), notMetni }',
+  planlanan_odeme: '- "planlanan_odeme": { baslik (ör: "Ahmet Yılmaz Aylık Bekçi Maaşı"), kisi (personel veya firma adı), gorevUnvan (ör: "Bekçi","Şantiye Şefi" veya ""), tutar (sayı), santiyeAd (""), kategori (masrafKategorileri listesinden veya ""), siklik ("aylik"|"haftalik"|"bir_kez"), odemeGunu (ayın günü 1-31 veya ""), vadeTarihi (YYYY-MM-DD ilk ödeme tarihi), iseBaslamaTarihi (YYYY-MM-DD veya ""), aylikMaasMi (true/false — maaşlı çalışansa true yap ki Muhasebe → Çalışanlar Maaş sekmesine de kaydedilsin), notMetni }',
+  odeme_vaadi: '- "odeme_vaadi": { kisi (kime ödeme sözü verildi), tutar (sayı), vadeTarihi (YYYY-MM-DD söz verilen tarih), santiyeAd (emin değilsen ""), notMetni }',
   danismanlik: '- "danismanlik": { projeAd (danismanlikProjeleri listesinden veya ""), islemTuru ("resmi_harcama"|"gayriresmi_harcama"|"tahsilat_resmi"|"tahsilat_gayriresmi"), tutar (sayı veya ""), tarih (YYYY-MM-DD), evrakNo (""), aciklama, kisi (ödemenin yapıldığı cari veya ""), odemeKaynagi (belirtilmediyse ""), tablodaGizli (true/false), mahsupTaseronAdina (true/false), ucuncuKisiBilgi (taşeron adına başkasına ödendiyse bilgi veya ""), bagliImalatAd (ilgili imalat kalemi veya ""), notMetni }',
   anlasma_planlama: '- "anlasma_planlama": { santiyeAd, kalemAd (ör: "İç Kapı","Mutfak Dolabı","Bina Kapısı"), tedarikci, tutar (sayı), paraBirimi ("TL"|"USD"|"EUR"), fiyatTipi ("Toplam Fiyat"|"Birim Fiyat"), nakliyeDurumu ("Dahil"|"Hariç"|detay), kdvDurumu ("Dahil"|"Hariç"|detay), odemeSekli (peşin/çek/vade vb.), detay (nakliye, KDV, ödeme şekli ve tüm teknik şartlar) }',
   mal_siparis: '- "mal_siparis": { malzeme (ne sipariş edildi), tedarikci (kimden), santiyeAd (hangi şantiye veya ""), neIcin (ne için / hangi imalat), siparisTarihi (YYYY-MM-DD), teslimTarihi (YYYY-MM-DD veya ""), tutar (sayı veya ""), odemeSekli (""), notMetni }',
@@ -835,10 +867,22 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
     const isVergiHarc = boolOku(v.isVergiHarc)
     const gecmisDonem = boolOku(v.gecmisDonem)
     const harcTuru = isVergiHarc ? (v.harcTuru === 'otopark' ? 'otopark' : 'genel') : null
-    const odemeYapan = isDevletDestegi ? YARISI_BIZDEN_CARI_AD : (v.kisi || v.baslik || '')
+    const odemeYapan = isDevletDestegi ? YARISI_BIZDEN_CARI_AD : (v.kisi || v.malikAd || v.baslik || '')
     const cariId = odemeYapan
       ? await cariBulVeyaOlustur(odemeYapan, isDevletDestegi ? 'Resmi Kurumlar' : 'Taşeronlar')
       : null
+    let malikId = null
+    if (!isDevletDestegi && (v.malikAd || v.kisi)) {
+      try {
+        const q = supabase.from('malikler').select('id, ad_soyad, santiye_id')
+        const { data: maliklerData } = santiye?.id ? await q.eq('santiye_id', santiye.id) : await q
+        const arananMalik = normTr(v.malikAd || v.kisi)
+        const eslesenMalik = (maliklerData || []).find(
+          (m) => normTr(m.ad_soyad) === arananMalik || normTr(m.ad_soyad).includes(arananMalik)
+        )
+        if (eslesenMalik?.id) malikId = eslesenMalik.id
+      } catch { /* ignore */ }
+    }
     const tahsilatNoktasi = gecmisDonem
       ? 'Geçmiş Dönem (Devir)'
       : (v.tahsilatNoktasi || (isDevletDestegi ? 'Ruha Emlak Bank' : ''))
@@ -850,7 +894,7 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
 
     const gelirPayload = {
       santiye_id: santiye?.id || null,
-      malik_id: null,
+      malik_id: malikId,
       tutar: tutarSayi,
       tarih: v.tarih || bugun(),
       kayit_tarihi: new Date().toISOString(),
@@ -964,6 +1008,148 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       .single()
     if (error) throw error
     return { mesaj: `Finans → Kasa Virman / Mutabakat kaydedildi (${paraFormatla(tutarSayi)} ₺)`, kayitId: data?.id }
+  }
+
+  // 4B) PLANLANAN ÖDEME (AYLIK DÜZENLİ ÖDEME / PERSONEL MAAŞI)
+  if (hedef === 'planlanan_odeme') {
+    const tutarSayi = sayiOku(v.tutar)
+    if (tutarSayi <= 0) {
+      throw new Error('Planlanan ödeme tutarı eksik; lütfen tutarı doldurup onaylayın.')
+    }
+    const kisiTemiz = String(v.kisi || '').trim()
+    const cariId = kisiTemiz ? await cariBulVeyaOlustur(kisiTemiz) : null
+    let kategoriId = null
+    if (v.kategori) {
+      const { data: katlar } = await supabase.from('masraf_kategorileri').select('id, ad')
+      const eslesen = (katlar || []).find(
+        (k) => normTr(k.ad) === normTr(v.kategori) || normTr(k.ad).includes(normTr(v.kategori)) || normTr(v.kategori).includes(normTr(k.ad))
+      )
+      if (eslesen) kategoriId = eslesen.id
+    }
+    const siklik = ['aylik', 'haftalik', 'bir_kez'].includes(v.siklik) ? v.siklik : 'aylik'
+    let vadeTarihi = String(v.vadeTarihi || '').trim()
+    const odemeGunu = parseInt(v.odemeGunu, 10)
+    if (!vadeTarihi && odemeGunu >= 1 && odemeGunu <= 31) {
+      const simdi = new Date()
+      let yil = simdi.getFullYear()
+      let ay = simdi.getMonth()
+      if (simdi.getDate() > odemeGunu) {
+        ay += 1
+        if (ay > 11) { ay = 0; yil += 1 }
+      }
+      const sonGun = new Date(yil, ay + 1, 0).getDate()
+      const gun = Math.min(odemeGunu, sonGun)
+      vadeTarihi = `${yil}-${String(ay + 1).padStart(2, '0')}-${String(gun).padStart(2, '0')}`
+    }
+    if (!vadeTarihi) vadeTarihi = bugun()
+
+    const baslik = String(v.baslik || `${kisiTemiz || 'Personel'} ${v.gorevUnvan || 'Aylık Ödeme'}`).trim()
+    const notParcalari = [
+      v.iseBaslamaTarihi ? `İşe Başlama: ${v.iseBaslamaTarihi}` : '',
+      odemeGunu >= 1 && odemeGunu <= 31 ? `Her ayın ${odemeGunu}. günü` : '',
+      v.notMetni || '',
+    ].filter(Boolean)
+
+    const { data, error } = await supabase
+      .from('planlanan_odemeler')
+      .insert({
+        santiye_id: santiye?.id || null,
+        baslik,
+        tutar: tutarSayi,
+        vade_tarihi: vadeTarihi,
+        kategori_id: kategoriId,
+        siklik,
+        not_metni: notParcalari.join(' • '),
+        cari_id: cariId,
+        durum: 'bekliyor',
+        ekleyen: profile?.id || null,
+      })
+      .select('id')
+      .single()
+    if (error) throw error
+
+    // Maaşlı personel ise aynı zamanda Muhasebe → Çalışanlar (Aylık Maaşlar) sekmesine de kaydet
+    const maasMi =
+      boolOku(v.aylikMaasMi) ||
+      /\b(maas|bekci|personel|calisan|sef)\b/.test(normTr(`${baslik} ${v.gorevUnvan || ''}`))
+    let maasNotu = ''
+    if (maasMi && kisiTemiz) {
+      const mevcutCalisanlar = await operasyonVerisiYukle(KEY_MUHASEBE_CALISANLAR, [])
+      const liste = Array.isArray(mevcutCalisanlar) ? mevcutCalisanlar : []
+      const mevcutIdx = liste.findIndex((c) => normTr(c.adSoyad) === normTr(kisiTemiz))
+      const yeniMaasGun = odemeGunu >= 1 && odemeGunu <= 31 ? String(odemeGunu) : vadeTarihi.slice(8, 10)
+      if (mevcutIdx >= 0) {
+        liste[mevcutIdx] = {
+          ...liste[mevcutIdx],
+          gorevUnvan: v.gorevUnvan || liste[mevcutIdx].gorevUnvan || '',
+          aylikMaas: tutarSayi,
+          maasGunu: yeniMaasGun,
+          santiyeId: santiye?.id || liste[mevcutIdx].santiyeId || '',
+          santiyeAd: santiye?.ad || liste[mevcutIdx].santiyeAd || 'Genel',
+          girisTarihi: v.iseBaslamaTarihi || liste[mevcutIdx].girisTarihi || bugun(),
+        }
+        await operasyonVerisiKaydet(KEY_MUHASEBE_CALISANLAR, liste)
+      } else {
+        const yeniCalisan = {
+          id: `cal-${Date.now()}`,
+          adSoyad: kisiTemiz,
+          gorevUnvan: String(v.gorevUnvan || '').trim(),
+          tcNo: '',
+          telefon: '',
+          taseronAd: '',
+          santiyeId: santiye?.id || '',
+          santiyeAd: santiye?.ad || v.santiyeAd || 'Genel',
+          islemTuru: 'giris',
+          girisTarihi: v.iseBaslamaTarihi || bugun(),
+          cikisTarihi: '',
+          gosterilecekGun: '30',
+          aylikMaas: tutarSayi,
+          maasGunu: yeniMaasGun,
+          notMetni: notParcalari.join(' • '),
+          belgeler: kayit.belgeUrl ? [{ url: kayit.belgeUrl, ad: 'Personel Evrakı' }] : [],
+          durum: 'bekliyor',
+          ekleyen,
+          olusturmaTarihi: new Date().toISOString(),
+        }
+        await operasyonVerisiKaydet(KEY_MUHASEBE_CALISANLAR, [yeniCalisan, ...liste])
+      }
+      maasNotu = ' + Muhasebe → Çalışanlar (Aylık Maaşlar) sekmesine eklendi'
+    }
+
+    return {
+      mesaj: `Finans → Planlanan Ödemeler'e (${siklik === 'aylik' ? 'Aylık' : siklik}) kaydedildi (${paraFormatla(tutarSayi)} ₺)${maasNotu}`,
+      kayitId: data?.id,
+    }
+  }
+
+  // 4C) TEK SEFERLİK ÖDEME VAADİ
+  if (hedef === 'odeme_vaadi') {
+    const tutarSayi = sayiOku(v.tutar)
+    const kisiTemiz = String(v.kisi || v.baslik || '').trim()
+    if (!kisiTemiz || tutarSayi <= 0) {
+      throw new Error('Ödeme vaadi için kime söz verildiği ve tutar zorunludur.')
+    }
+    const cariId = await cariBulVeyaOlustur(kisiTemiz)
+    const { data, error } = await supabase
+      .from('planlanan_odemeler')
+      .insert({
+        baslik: kisiTemiz,
+        tutar: tutarSayi,
+        vade_tarihi: v.vadeTarihi || bugun(),
+        siklik: 'vaat',
+        durum: 'bekliyor',
+        not_metni: String(v.notMetni || '').trim() || null,
+        santiye_id: santiye?.id || null,
+        cari_id: cariId,
+        ekleyen: profile?.id || null,
+      })
+      .select('id')
+      .single()
+    if (error) throw error
+    return {
+      mesaj: `Finans → Ödeme Vaatleri'ne eklendi (${kisiTemiz} — ${paraFormatla(tutarSayi)} ₺)`,
+      kayitId: data?.id,
+    }
   }
 
   // 5) DANIŞMANLIK
@@ -1352,7 +1538,7 @@ export async function denetimKaydiniIsle(kayit, { santiyeler = [], profile = nul
       vergiNo: v.vergiNo || '',
       santiyeId: santiye?.id || '',
       santiyeAd: santiye?.ad || v.santiyeAd || 'Genel',
-      tutar: sayiOku(v.tutar),
+      tutar: sayiOku(v.tuta1r),
       kdvSecimi,
       tarih: v.tarih || bugun(),
       aciklama: v.aciklama || '',

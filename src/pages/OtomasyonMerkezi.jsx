@@ -44,14 +44,22 @@ const BOOLEAN_ALANLAR = new Set([
   'gecmisDonem',
   'tablodaGizli',
   'mahsupTaseronAdina',
+  'aylikMaasMi',
 ])
 
 const ALAN_ETIKETLERI = {
   baslik: 'Başlık',
   kisi: 'Kişi / Cari',
+  malikAd: 'Malik (Varsa)',
+  gorevUnvan: 'Görev / Pozisyon',
   tutar: 'Tutar (₺)',
   tarih: 'Tarih',
-  santiyeAd: 'Şantiye',
+  santiyeAd: 'Şantiye (Boş = Genel Gider)',
+  siklik: 'Sıklık (aylik / haftalik / bir_kez)',
+  odemeGunu: 'Maaş / Ödeme Günü (Ayın)',
+  vadeTarihi: 'Ödeme / Vade Tarihi',
+  iseBaslamaTarihi: 'İşe Başlama Tarihi',
+  aylikMaasMi: 'Muhasebe Çalışanlar Maaş Sekmesine de Kaydet',
   odemeYontemi: 'Ödeme Yöntemi',
   taksitSayisi: 'Taksit Sayısı',
   tahsilatNoktasi: 'Tahsilat Noktası',

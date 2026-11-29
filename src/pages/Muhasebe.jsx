@@ -145,9 +145,10 @@ export default function Muhasebe() {
   const [onizlemeUrl, setOnizlemeUrl] = useState(null)
 
   // =========================================================
-  // 1. ÇALIŞANLAR (SGK GİRİŞ / ÇIKIŞ) STATE
+  // 1. ÇALIŞANLAR (SGK GİRİŞ / ÇIKIŞ & AYLIK MAAŞLAR) STATE
   // =========================================================
   const [calisanlar, setCalisanlar] = useState([])
+  const [calisanAltSekme, setCalisanAltSekme] = useState('sgk') // 'sgk' | 'maas'
   const [calisanFormAcik, setCalisanFormAcik] = useState(false)
   const [duzenlenenCalisanId, setDuzenlenenCalisanId] = useState(null)
   const [calisanFiltreDurum, setCalisanFiltreDurum] = useState('hepsi') // 'hepsi' | 'bekliyor' | 'tamamlandi'
@@ -156,6 +157,7 @@ export default function Muhasebe() {
 
   const [cForm, setCForm] = useState({
     adSoyad: '',
+    gorevUnvan: '',
     tcNo: '',
     telefon: '',
     taseronAd: '',
@@ -164,6 +166,8 @@ export default function Muhasebe() {
     girisTarihi: bugun(),
     cikisTarihi: '',
     gosterilecekGun: '30',
+    aylikMaas: '',
+    maasGunu: '',
     notMetni: '',
     belgeler: [], // [{ url, ad }]
   })
@@ -369,6 +373,7 @@ export default function Muhasebe() {
     setDuzenlenenCalisanId(null)
     setCForm({
       adSoyad: '',
+      gorevUnvan: '',
       tcNo: '',
       telefon: '',
       taseronAd: '',
@@ -377,6 +382,8 @@ export default function Muhasebe() {
       girisTarihi: bugun(),
       cikisTarihi: '',
       gosterilecekGun: '30',
+      aylikMaas: '',
+      maasGunu: '',
       notMetni: '',
       belgeler: [],
     })
@@ -388,9 +395,11 @@ export default function Muhasebe() {
       alert('Lütfen çalışan adını ve soyadını yazın.')
       return
     }
+    const maasSayi = parseFloat(String(cForm.aylikMaas || '0').replace(/\./g, '').replace(',', '.')) || 0
     const kayit = {
       id: duzenlenenCalisanId || `cal-${Date.now()}`,
       adSoyad: cForm.adSoyad.trim(),
+      gorevUnvan: cForm.gorevUnvan.trim(),
       tcNo: cForm.tcNo.trim(),
       telefon: cForm.telefon.trim(),
       taseronAd: cForm.taseronAd.trim(),
@@ -400,6 +409,8 @@ export default function Muhasebe() {
       girisTarihi: cForm.girisTarihi,
       cikisTarihi: cForm.cikisTarihi,
       gosterilecekGun: cForm.gosterilecekGun,
+      aylikMaas: maasSayi,
+      maasGunu: cForm.maasGunu ? String(cForm.maasGunu).trim() : '',
       notMetni: cForm.notMetni.trim(),
       belgeler: cForm.belgeler || [],
       durum: duzenlenenCalisanId
@@ -464,24 +475,35 @@ export default function Muhasebe() {
       c.girisTarihi ? `• Giriş Tarihi: ${tarihTR(c.girisTarihi)}` : null,
       c.cikisTarihi ? `• Çıkış Tarihi: ${tarihTR(c.cikisTarihi)}` : null,
       c.gosterilecekGun ? `• Gösterilecek Gün: ${c.gosterilecekGun} gün` : null,
+      Number(c.aylikMaas) > 0 ? `• Aylık Maaş: ${paraFormatla(c.aylikMaas)} ₺${c.maasGunu ? ` (Her ayın ${c.maasGunu}. günü)` : ''}` : null,
       c.notMetni ? `• Not: ${c.notMetni}` : null,
       ...(c.belgeler || []).map((b, i) => `• Kimlik/Evrak ${i + 1}: ${b.url}`),
     ].filter(Boolean)
     window.open('https://wa.me/?text=' + encodeURIComponent(satirlar.join('\n')), '_blank')
   }
 
+  const maasliCalisanlar = useMemo(
+    () => calisanlar.filter((c) => Number(c.aylikMaas) > 0),
+    [calisanlar]
+  )
+  const toplamAylikMaas = useMemo(
+    () => maasliCalisanlar.reduce((t, c) => t + (Number(c.aylikMaas) || 0), 0),
+    [maasliCalisanlar]
+  )
+
   const filtreliCalisanlar = useMemo(() => {
-    return calisanlar.filter((c) => {
-      if (calisanFiltreDurum !== 'hepsi' && c.durum !== calisanFiltreDurum) return false
+    const kaynak = calisanAltSekme === 'maas' ? maasliCalisanlar : calisanlar
+    return kaynak.filter((c) => {
+      if (calisanAltSekme === 'sgk' && calisanFiltreDurum !== 'hepsi' && c.durum !== calisanFiltreDurum) return false
       if (calisanFiltreSantiye !== 'hepsi' && c.santiyeId !== calisanFiltreSantiye) return false
       if (calisanArama.trim()) {
         const q = calisanArama.toLocaleLowerCase('tr-TR')
-        const metin = `${c.adSoyad} ${c.taseronAd} ${c.santiyeAd} ${c.tcNo} ${c.notMetni}`.toLocaleLowerCase('tr-TR')
+        const metin = `${c.adSoyad} ${c.gorevUnvan || ''} ${c.taseronAd} ${c.santiyeAd} ${c.tcNo} ${c.notMetni}`.toLocaleLowerCase('tr-TR')
         if (!metin.includes(q)) return false
       }
       return true
     })
-  }, [calisanlar, calisanFiltreDurum, calisanFiltreSantiye, calisanArama])
+  }, [calisanlar, maasliCalisanlar, calisanAltSekme, calisanFiltreDurum, calisanFiltreSantiye, calisanArama])
 
   // =========================================================
   // 2. FATURA İŞLEMLERİ (KESİLECEK / İADE / TAMAMLANAN)
@@ -1094,32 +1116,96 @@ export default function Muhasebe() {
           {/* ========================================================= */}
           {aktifSekme === 'calisanlar' && (
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {[
-                    { id: 'hepsi', ad: `Tümü (${calisanlar.length})` },
-                    { id: 'bekliyor', ad: `⏳ Bekleyen (${bekleyenCalisanSayisi})` },
-                    { id: 'tamamlandi', ad: `✅ Tamamlanan (${calisanlar.length - bekleyenCalisanSayisi})` },
-                  ].map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setCalisanFiltreDurum(f.id)}
-                      style={{
-                        padding: '6px 12px',
-                        borderRadius: 999,
-                        border: calisanFiltreDurum === f.id ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
-                        background: calisanFiltreDurum === f.id ? '#0F766E' : '#FFFFFF',
-                        color: calisanFiltreDurum === f.id ? '#FFFFFF' : '#334155',
-                        fontSize: 12,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {f.ad}
-                    </button>
-                  ))}
+              {/* Alt Sekmeler: SGK Bildirimleri & Aylık Maaşlar */}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => setCalisanAltSekme('sgk')}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: 10,
+                    border: calisanAltSekme === 'sgk' ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                    background: calisanAltSekme === 'sgk' ? '#0F766E' : '#FFFFFF',
+                    color: calisanAltSekme === 'sgk' ? '#FFFFFF' : '#334155',
+                    fontSize: 12.5,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  👷 SGK Giriş / Çıkış ({calisanlar.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCalisanAltSekme('maas')}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: 10,
+                    border: calisanAltSekme === 'maas' ? '1.5px solid #059669' : '1px solid #CBD5E1',
+                    background: calisanAltSekme === 'maas' ? '#059669' : '#FFFFFF',
+                    color: calisanAltSekme === 'maas' ? '#FFFFFF' : '#334155',
+                    fontSize: 12.5,
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  💵 Aylık Maaşlar ({maasliCalisanlar.length})
+                </button>
+              </div>
+
+              {calisanAltSekme === 'maas' && (
+                <div style={{
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  borderRadius: 12,
+                  padding: '10px 14px',
+                  marginBottom: 12,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}>
+                  <span style={{ fontSize: 12.5, color: '#065F46', fontWeight: 700 }}>
+                    💵 Aylık Maaşlı Personel: <strong>{maasliCalisanlar.length} kişi</strong>
+                  </span>
+                  <span style={{ fontSize: 14, color: '#047857', fontWeight: 900 }}>
+                    Aylık Toplam Maaş: {paraFormatla(toplamAylikMaas)} ₺
+                  </span>
                 </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                {calisanAltSekme === 'sgk' ? (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {[
+                      { id: 'hepsi', ad: `Tümü (${calisanlar.length})` },
+                      { id: 'bekliyor', ad: `⏳ Bekleyen (${bekleyenCalisanSayisi})` },
+                      { id: 'tamamlandi', ad: `✅ Tamamlanan (${calisanlar.length - bekleyenCalisanSayisi})` },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setCalisanFiltreDurum(f.id)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 999,
+                          border: calisanFiltreDurum === f.id ? '1.5px solid #0F766E' : '1px solid #CBD5E1',
+                          background: calisanFiltreDurum === f.id ? '#0F766E' : '#FFFFFF',
+                          color: calisanFiltreDurum === f.id ? '#FFFFFF' : '#334155',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {f.ad}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span style={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>
+                    Asistandan girilen aylık maaşlı bekçi/personeller otomatik olarak buraya ve Planlanan Ödemelere kaydedilir.
+                  </span>
+                )}
 
                 <button
                   type="button"
@@ -1136,14 +1222,14 @@ export default function Muhasebe() {
                     padding: '9px 15px',
                     borderRadius: 10,
                     border: 'none',
-                    background: '#0F766E',
+                    background: calisanAltSekme === 'maas' ? '#059669' : '#0F766E',
                     color: '#FFFFFF',
                     fontWeight: 700,
                     fontSize: 13,
                     cursor: 'pointer',
                   }}
                 >
-                  {calisanFormAcik ? '✕ Formu Kapat' : '+ Çalışan / SGK Bildirimi Ekle'}
+                  {calisanFormAcik ? '✕ Formu Kapat' : calisanAltSekme === 'maas' ? '+ Maaşlı Çalışan Ekle' : '+ Çalışan / SGK Bildirimi Ekle'}
                 </button>
               </div>
 
@@ -1165,6 +1251,11 @@ export default function Muhasebe() {
                     <div>
                       <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Ad Soyad *</label>
                       <input type="text" placeholder="Örn: Ahmet Yılmaz" value={cForm.adSoyad} onChange={(e) => setCForm({ ...cForm, adSoyad: e.target.value })} style={{ width: '100%', boxSizing: 'border-box' }} required />
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Görev / Pozisyon</label>
+                      <input type="text" placeholder="Örn: Bekçi, Şantiye Şefi, Usta..." value={cForm.gorevUnvan} onChange={(e) => setCForm({ ...cForm, gorevUnvan: e.target.value })} style={{ width: '100%', boxSizing: 'border-box' }} />
                     </div>
 
                     <div>
@@ -1217,6 +1308,16 @@ export default function Muhasebe() {
                     <div>
                       <label style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', display: 'block', marginBottom: 4 }}>Gösterilecek Gün Sayısı</label>
                       <input type="number" min="0" max="31" placeholder="Örn: 15 veya 30" value={cForm.gosterilecekGun} onChange={(e) => setCForm({ ...cForm, gosterilecekGun: e.target.value })} style={{ width: '100%', boxSizing: 'border-box' }} />
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#047857', display: 'block', marginBottom: 4 }}>💵 Aylık Maaş (₺)</label>
+                      <input type="text" inputMode="decimal" placeholder="Örn: 25000" value={cForm.aylikMaas} onChange={(e) => setCForm({ ...cForm, aylikMaas: e.target.value })} style={{ width: '100%', boxSizing: 'border-box' }} />
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, color: '#047857', display: 'block', marginBottom: 4 }}>📅 Maaş Ödeme Günü (Ayın)</label>
+                      <input type="number" min="1" max="31" placeholder="Örn: 10" value={cForm.maasGunu} onChange={(e) => setCForm({ ...cForm, maasGunu: e.target.value })} style={{ width: '100%', boxSizing: 'border-box' }} />
                     </div>
                   </div>
 
@@ -1297,6 +1398,16 @@ export default function Muhasebe() {
                             {turStil.etiket}
                           </span>
                           <strong style={{ fontSize: 15, color: '#0F172A' }}>{c.adSoyad}</strong>
+                          {c.gorevUnvan && (
+                            <span style={{ fontSize: 11.5, fontWeight: 700, padding: '2px 8px', borderRadius: 7, background: '#FEF3C7', color: '#92400E' }}>
+                              🪪 {c.gorevUnvan}
+                            </span>
+                          )}
+                          {Number(c.aylikMaas) > 0 && (
+                            <span style={{ fontSize: 11.5, fontWeight: 800, padding: '2px 8px', borderRadius: 7, background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0' }}>
+                              💵 {paraFormatla(c.aylikMaas)} ₺/ay{c.maasGunu ? ` (Ayın ${c.maasGunu}'u)` : ''}
+                            </span>
+                          )}
                           {c.taseronAd && (
                             <span style={{ fontSize: 11.5, fontWeight: 700, padding: '2px 8px', borderRadius: 7, background: '#F1F5F9', color: '#334155' }}>
                               🏢 {c.taseronAd}
@@ -1363,6 +1474,7 @@ export default function Muhasebe() {
                               setDuzenlenenCalisanId(c.id)
                               setCForm({
                                 adSoyad: c.adSoyad || '',
+                                gorevUnvan: c.gorevUnvan || '',
                                 tcNo: c.tcNo || '',
                                 telefon: c.telefon || '',
                                 taseronAd: c.taseronAd || '',
@@ -1371,6 +1483,8 @@ export default function Muhasebe() {
                                 girisTarihi: c.girisTarihi || '',
                                 cikisTarihi: c.cikisTarihi || '',
                                 gosterilecekGun: c.gosterilecekGun || '',
+                                aylikMaas: c.aylikMaas ? String(c.aylikMaas) : '',
+                                maasGunu: c.maasGunu ? String(c.maasGunu) : '',
                                 notMetni: c.notMetni || '',
                                 belgeler: c.belgeler || [],
                               })
