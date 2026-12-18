@@ -1,9 +1,10 @@
-import { Suspense, lazy } from 'react'
+import { Component, Suspense, lazy } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { SiteProvider, useSite } from './context/SiteContext'
 import AltMenu from './components/AltMenu'
 import Login from './pages/Login'
+import SefAnaSayfa from './pages/SefAnaSayfa'
 
 const Finans = lazy(() => import('./pages/Finans'))
 const Gorevler = lazy(() => import('./pages/Gorevler'))
@@ -37,7 +38,44 @@ const Operasyon = lazy(() => import('./pages/Operasyon'))
 const Danismanliklar = lazy(() => import('./pages/Danismanliklar'))
 const Muhasebe = lazy(() => import('./pages/Muhasebe'))
 const OtomasyonMerkezi = lazy(() => import('./pages/OtomasyonMerkezi'))
-const SefAnaSayfa = lazy(() => import('./pages/SefAnaSayfa'))
+
+class HataSiniri extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { hata: null }
+  }
+  static getDerivedStateFromError(hata) {
+    return { hata }
+  }
+  render() {
+    if (this.state.hata) {
+      return (
+        <div className="sayfa" style={{ padding: 24, textAlign: 'center' }}>
+          <h3 style={{ marginBottom: 8 }}>Sayfa yüklenirken bir sorun oluştu</h3>
+          <p className="bos-mesaj" style={{ padding: '8px 0 16px' }}>
+            {this.state.hata?.message || 'Beklenmeyen bir hata oluştu.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              background: '#1D9596',
+              color: '#fff',
+              border: 'none',
+              borderRadius: 10,
+              padding: '10px 18px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Sayfayı Yenile
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 function YonetimKoruma({ children }) {
   const { profile } = useAuth()
@@ -106,7 +144,8 @@ function IcerikAlani() {
         </header>
 
         <main className="icerik">
-          <Suspense fallback={<p className="bos-mesaj">Yükleniyor...</p>}>
+          <HataSiniri>
+            <Suspense fallback={<p className="bos-mesaj">Yükleniyor...</p>}>
             <Routes>
               <Route path="/" element={<AnaSayfaYonlendir />} />
               <Route path="/ana-sayfa" element={<SefAnaSayfa />} />
@@ -153,7 +192,8 @@ function IcerikAlani() {
               
               <Route path="/saha-dosyalari" element={<SahaDosyalari />} />
             </Routes>
-          </Suspense>
+            </Suspense>
+          </HataSiniri>
         </main>
 
         <AltMenu />

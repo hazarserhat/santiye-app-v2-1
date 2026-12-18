@@ -12,11 +12,14 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
-      aktifUserIdRef.current = data.session?.user?.id ?? null
-      setSession(data.session)
-      if (!data.session) {
+      const userId = data.session?.user?.id ?? null
+      aktifUserIdRef.current = userId
+      if (userId) {
+        setProfileYukleniyor(true)
+      } else {
         setProfileYukleniyor(false)
       }
+      setSession(data.session)
       setYukleniyor(false)
     })
 
@@ -37,12 +40,14 @@ export function AuthProvider({ children }) {
   }, [])
 
   useEffect(() => {
+    if (yukleniyor) return
     if (!session) {
       setProfile(null)
       setProfileYukleniyor(false)
       return
     }
     let iptal = false
+    setProfileYukleniyor(true)
     supabase
       .from('profiles')
       .select('*')
@@ -62,7 +67,7 @@ export function AuthProvider({ children }) {
     return () => {
       iptal = true
     }
-  }, [session?.user?.id])
+  }, [yukleniyor, session?.user?.id])
 
   const cikisYap = () => supabase.auth.signOut()
 
