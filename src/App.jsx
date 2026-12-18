@@ -37,6 +37,7 @@ const Operasyon = lazy(() => import('./pages/Operasyon'))
 const Danismanliklar = lazy(() => import('./pages/Danismanliklar'))
 const Muhasebe = lazy(() => import('./pages/Muhasebe'))
 const OtomasyonMerkezi = lazy(() => import('./pages/OtomasyonMerkezi'))
+const SefAnaSayfa = lazy(() => import('./pages/SefAnaSayfa'))
 
 function YonetimKoruma({ children }) {
   const { profile } = useAuth()
@@ -61,7 +62,7 @@ function SerhatHazarKoruma({ children }) {
 function GelirKoruma({ children }) {
   const { profile } = useAuth()
   if (profile?.rol === 'santiye_sefi') {
-    return <Navigate to="/gorevler" replace />
+    return <Navigate to="/" replace />
   }
   return children
 }
@@ -71,17 +72,19 @@ function GiderKoruma({ children }) {
   const { sistemAyarlari } = useSite()
   
   if (profile?.rol === 'santiye_sefi' && sistemAyarlari?.sef_gider_erisimi !== 'true') {
-    return <Navigate to="/gorevler" replace />
+    return <Navigate to="/" replace />
   }
   return children
 }
 
 function AnaSayfaYonlendir() {
-  const { profile } = useAuth()
-  const { sistemAyarlari } = useSite()
+  const { profile, profileYukleniyor } = useAuth()
 
-  if (profile?.rol === 'santiye_sefi' && sistemAyarlari?.sef_gider_erisimi !== 'true') {
-    return <Navigate to="/gorevler" replace />
+  if (profileYukleniyor) {
+    return <p className="bos-mesaj">Yükleniyor...</p>
+  }
+  if (profile?.rol === 'santiye_sefi') {
+    return <SefAnaSayfa />
   }
   return <Navigate to="/finans" replace />
 }
@@ -106,6 +109,7 @@ function IcerikAlani() {
           <Suspense fallback={<p className="bos-mesaj">Yükleniyor...</p>}>
             <Routes>
               <Route path="/" element={<AnaSayfaYonlendir />} />
+              <Route path="/ana-sayfa" element={<SefAnaSayfa />} />
               <Route path="/finans" element={<GiderKoruma><Finans /></GiderKoruma>} />
               <Route path="/gorevler" element={<Gorevler />} />
               <Route path="/masraflar" element={<GiderKoruma><Masraflar /></GiderKoruma>} />

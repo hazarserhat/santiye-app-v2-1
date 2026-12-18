@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useSite } from '../context/SiteContext'
+import { altMenuVerileriniGetir } from '../lib/altMenuVerileri'
 
 export default function AltMenu() {
   const { profile } = useAuth()
@@ -28,176 +29,15 @@ export default function AltMenu() {
     }
   }, [acikMenu])
 
-  // Sadece "Serhat Hazar" yönetici kontrolü
-  const isSerhatHazar = Boolean(
-    profile?.ad_soyad?.toLocaleLowerCase('tr-TR').includes('serhat') ||
-    profile?.email?.toLowerCase().includes('serhat')
-  )
-
-  // 1. Finans alt öğeleri ve yetki kontrolü
-  const finansAltOgeleri = [
-    { 
-      yol: '/masraflar', 
-      etiket: 'Giderler', 
-      aciklama: 'Harcama ve masraf kayıtları', 
-      simge: '₺', 
-      renk: '#dc2626',
-      bg: '#fee2e2',
-      izinli: !(profile?.rol === 'santiye_sefi' && sistemAyarlari?.sef_gider_erisimi !== 'true')
-    },
-    { 
-      yol: '/gelirler', 
-      etiket: 'Gelirler', 
-      aciklama: 'Tahsilat ve hak edişler', 
-      simge: '💰', 
-      renk: '#16a34a',
-      bg: '#dcfce7',
-      izinli: profile?.rol !== 'santiye_sefi'
-    },
-    { 
-      yol: '/kasalar', 
-      etiket: 'Virman', 
-      aciklama: 'Kasa transferi ve mutabakat', 
-      simge: '🏦', 
-      renk: '#2563eb',
-      bg: '#dbeafe',
-      izinli: profile?.rol !== 'santiye_sefi'
-    },
-  ].filter(item => item.izinli)
-
-  // 2. İmalat Kayıtları alt öğeleri (Puantaj, Günlük Rapor, Hafriyat & Makineler)
-  const imalatAltOgeleri = [
-    { 
-      yol: '/puantaj', 
-      etiket: 'Puantaj', 
-      aciklama: 'Personel ve işçi devam takibi', 
-      simge: '📅', 
-      renk: '#7c3aed',
-      bg: '#ede9fe'
-    },
-    { 
-      yol: '/gunluk-rapor', 
-      etiket: 'Günlük Rapor', 
-      aciklama: 'Hava durumu, imalat ve saha raporu', 
-      simge: '📝', 
-      renk: '#0284c7',
-      bg: '#e0f2fe'
-    },
-    { 
-      yol: '/makine-hafriyat', 
-      etiket: 'Hafriyat & Makineler', 
-      aciklama: 'İş makineleri saati ve kamyon seferleri', 
-      simge: '🚜', 
-      renk: '#ea580c',
-      bg: '#ffedd5'
-    },
-  ]
-
-  // 3. Saha Operasyonları alt öğeleri
-  const operasyonAltOgeleri = [
-    { 
-      yol: '/operasyon', 
-      etiket: 'Şantiye Konumları', 
-      aciklama: 'Google Haritalar şantiye konumları ve yol tarifi', 
-      simge: '📍', 
-      renk: '#0284c7',
-      bg: '#e0f2fe',
-      izinli: true
-    },
-    { 
-      yol: '/beton-dokumu', 
-      etiket: 'Beton & Mikser', 
-      aciklama: 'Beton dökümü ve mikser çetelesi', 
-      simge: '🧪', 
-      renk: '#2563eb',
-      bg: '#dbeafe',
-      izinli: true
-    },
-    { 
-      yol: '/saha-cep-cetveli', 
-      etiket: 'Saha Cep Cetveli', 
-      aciklama: 'Hızlı pratik inşaat hesaplayıcıları', 
-      simge: '🧮', 
-      renk: '#d97706',
-      bg: '#fef3c7',
-      izinli: true
-    },
-  ].filter(item => item.izinli)
-
-  // 4. Depolama alt öğeleri (Drive, Proje & Yönetim Dosyaları [Sadece Serhat Hazar], Notlarım)
-  const depolamaAltOgeleri = [
-    { 
-      yol: '/saha-dosyalari', 
-      etiket: 'Drive (Saha Dosyaları)', 
-      aciklama: 'Saha arşivi ve Google Drive belgeleri', 
-      simge: '📁', 
-      renk: '#0284c7',
-      bg: '#e0f2fe',
-      izinli: true
-    },
-    { 
-      yol: '/yonetim/proje-dosyalari', 
-      etiket: 'Proje & Yönetim Dosyaları', 
-      aciklama: 'Sözleşme, vekalet, harita ve proje arşivi', 
-      simge: '🗂️', 
-      renk: '#7c3aed',
-      bg: '#ede9fe',
-      izinli: isSerhatHazar
-    },
-    { 
-      yol: '/notlarim', 
-      etiket: 'Notlarım', 
-      aciklama: 'Kişisel notlar ve taslaklar', 
-      simge: '📌', 
-      renk: '#d97706',
-      bg: '#fef3c7',
-      izinli: true
-    },
-  ].filter(item => item.izinli)
-
-  // 5. Sadece "Serhat Hazar" Yöneticiye Özel: Portföy & Planlama Alt Öğeleri
-  const portfoyAltOgeleri = [
-    {
-      yol: '/yonetim/proje-gelirleri',
-      etiket: 'Proje Gelirleri',
-      aciklama: 'Malik bazlı alacak ve tahsilat takibi',
-      simge: '💰',
-      renk: '#16a34a',
-      bg: '#dcfce7'
-    },
-    {
-      yol: '/yonetim/yarisi-bizden',
-      etiket: 'Yarısı Bizden Ödemeleri',
-      aciklama: 'Devlet desteği ve hibe ödeme takibi',
-      simge: '🤝',
-      renk: '#0284c7',
-      bg: '#e0f2fe'
-    },
-    {
-      yol: '/yonetim/cek-takip',
-      etiket: 'Çek Takip Sayfası',
-      aciklama: 'Alınan, verilen ve ciro edilen çekler',
-      simge: '🏦',
-      renk: '#2563eb',
-      bg: '#dbeafe'
-    },
-    {
-      yol: '/yonetim/anlasma-planlama',
-      etiket: 'Anlaşma & Planlama',
-      aciklama: 'Tüm şantiyelerin taşeron anlaşmaları ve ödeme planı',
-      simge: '📊',
-      renk: '#7c3aed',
-      bg: '#ede9fe'
-    },
-    {
-      yol: '/danismanliklar',
-      etiket: 'Danışmanlıklar',
-      aciklama: 'Yasin Çiçen (%15 Kâr Payı) cari hesap, harcama ve mutabakat takibi',
-      simge: '💼',
-      renk: '#4f46e5',
-      bg: '#e0e7ff'
-    },
-  ]
+  const {
+    isSerhatHazar,
+    isSef,
+    finansAltOgeleri,
+    imalatAltOgeleri,
+    operasyonAltOgeleri,
+    depolamaAltOgeleri,
+    portfoyAltOgeleri,
+  } = altMenuVerileriniGetir(profile, sistemAyarlari)
 
   const isFinansAktif = finansAltOgeleri.some(item => location.pathname === item.yol)
   const isImalatAktif = imalatAltOgeleri.some(item => location.pathname === item.yol)
@@ -305,6 +145,19 @@ export default function AltMenu() {
       )}
 
       <nav className="alt-menu">
+        {/* 0. Şantiye Şefi Ana Sayfa */}
+        {isSef && (
+          <NavLink
+            to="/"
+            end
+            className={({ isActive }) => `alt-menu-oge ${isActive || location.pathname === '/ana-sayfa' ? 'aktif' : ''}`}
+            title="Ana Sayfa"
+          >
+            <span className="alt-menu-simge">🏠</span>
+            <span className="alt-menu-etiket">Ana Sayfa</span>
+          </NavLink>
+        )}
+
         {/* 1. Finans (Ana Sayfa — Gider, Gelir, Virman & Timeline) */}
         {finansAltOgeleri.length > 0 && (
           <NavLink 
