@@ -84,6 +84,37 @@ export default function AltMenu() {
 
   const aktifPopup = acikMenu ? popupVerileri[acikMenu] : null
 
+  // Şantiye şefleri için sadeleştirilmiş doğrudan alt navigasyon
+  if (isSef) {
+    const sefNavOgeleri = [
+      { yol: '/', etiket: 'Anasayfa', simge: '🏠', end: true, aktifKontrol: (p) => p === '/' || p === '/ana-sayfa' },
+      { yol: '/makine-hafriyat', etiket: 'İş Makineleri', simge: '🚜' },
+      { yol: '/gunluk-rapor', etiket: 'Günlük Rapor', simge: '📝' },
+      { yol: '/puantaj', etiket: 'Puantaj', simge: '📅' },
+      { yol: '/beton-dokumu', etiket: 'Beton Dökümü', simge: '🧪' },
+      { yol: '/operasyon', etiket: 'Şantiye Konumları', simge: '📍', aktifKontrol: (p) => ['/operasyon', '/saha-operasyonlari', '/santiye-konumlari'].includes(p) },
+    ]
+
+    return (
+      <nav className="alt-menu">
+        {sefNavOgeleri.map((item) => (
+          <NavLink
+            key={item.yol}
+            to={item.yol}
+            end={item.end}
+            className={({ isActive }) =>
+              `alt-menu-oge ${isActive || item.aktifKontrol?.(location.pathname) ? 'aktif' : ''}`
+            }
+            title={item.etiket}
+          >
+            <span className="alt-menu-simge">{item.simge}</span>
+            <span className="alt-menu-etiket" style={{ whiteSpace: 'nowrap' }}>{item.etiket}</span>
+          </NavLink>
+        ))}
+      </nav>
+    )
+  }
+
   return (
     <>
       {/* Menü Açılır Arka Planı (Dışına tıklandığında kapatır) */}
@@ -145,19 +176,6 @@ export default function AltMenu() {
       )}
 
       <nav className="alt-menu">
-        {/* 0. Şantiye Şefi Ana Sayfa */}
-        {isSef && (
-          <NavLink
-            to="/"
-            end
-            className={({ isActive }) => `alt-menu-oge ${isActive || location.pathname === '/ana-sayfa' ? 'aktif' : ''}`}
-            title="Ana Sayfa"
-          >
-            <span className="alt-menu-simge">🏠</span>
-            <span className="alt-menu-etiket">Ana Sayfa</span>
-          </NavLink>
-        )}
-
         {/* 1. Finans (Ana Sayfa — Gider, Gelir, Virman & Timeline) */}
         {finansAltOgeleri.length > 0 && (
           <NavLink 

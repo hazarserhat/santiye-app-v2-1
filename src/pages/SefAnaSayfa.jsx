@@ -5,7 +5,7 @@ import { altMenuVerileriniGetir } from '../lib/altMenuVerileri'
 
 export default function SefAnaSayfa() {
   const { profile } = useAuth()
-  const { santiyeler, aktifSantiye, santiyeSec, sistemAyarlari } = useSite()
+  const { sistemAyarlari } = useSite()
 
   const { anaSayfaGruplari } = altMenuVerileriniGetir(profile, sistemAyarlari)
   const ilkAd = (profile?.ad_soyad || '').trim().split(/\s+/)[0] || ''
@@ -59,33 +59,6 @@ export default function SefAnaSayfa() {
           font-size: 12.5px;
           color: rgba(255, 255, 255, 0.85);
           font-weight: 500;
-        }
-        .sef-santiye-secici {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          background: rgba(255, 255, 255, 0.16);
-          border: 1px solid rgba(255, 255, 255, 0.28);
-          border-radius: 12px;
-          padding: 7px 10px;
-        }
-        .sef-santiye-secici label {
-          font-size: 12px;
-          font-weight: 700;
-          color: rgba(255, 255, 255, 0.9);
-          white-space: nowrap;
-        }
-        .sef-santiye-secici select {
-          flex: 1;
-          min-width: 0;
-          background: rgba(255, 255, 255, 0.95);
-          color: #0f172a;
-          border: none;
-          border-radius: 8px;
-          padding: 6px 10px;
-          font-size: 13px;
-          font-weight: 600;
-          outline: none;
         }
         .sef-grup {
           margin-bottom: 18px;
@@ -179,31 +152,11 @@ export default function SefAnaSayfa() {
         <div className="sef-hero-ust">
           <div>
             <h2 className="sef-hero-baslik">
-              {ilkAd ? `Merhaba, ${ilkAd}` : 'Ana Sayfa'}
+              {ilkAd ? `Merhaba, ${ilkAd}` : 'Anasayfa'}
             </h2>
             <p className="sef-hero-tarih">{tarihMetni}</p>
           </div>
         </div>
-
-        {santiyeler.length > 0 && (
-          <div className="sef-santiye-secici">
-            <label htmlFor="sef-aktif-santiye">🏗️ Aktif Şantiye</label>
-            <select
-              id="sef-aktif-santiye"
-              value={aktifSantiye?.id || ''}
-              onChange={(e) => {
-                const secilen = santiyeler.find((s) => String(s.id) === e.target.value)
-                if (secilen) santiyeSec(secilen)
-              }}
-            >
-              {santiyeler.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.ad}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
       </section>
 
       {anaSayfaGruplari.map((grup) => (
